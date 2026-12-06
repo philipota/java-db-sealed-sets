@@ -13,8 +13,6 @@ import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.exception.LiquibaseException;
 import liquibase.lockservice.DatabaseChangeLogLock;
-import liquibase.lockservice.LockService;
-import liquibase.lockservice.LockServiceFactory;
 import liquibase.resource.ClassLoaderResourceAccessor;
 
 import javax.sql.DataSource;
@@ -102,9 +100,9 @@ public final class KeyVaultSchemaMigrator {
      *
      * <p>When {@code staleLockSeconds} is positive, a Liquibase changelog lock
      * older than that threshold is force-released before the update. A younger
-     * lock (or any lock when stale handling is disabled) is left in place and
-     * the normal Liquibase lock wait applies; a timeout surfaces as
-     * {@link KeyVaultErrorCode#TRANSIENT}.
+     * lock (or any lock when stale handling is disabled) is polled once per
+     * second until {@code lockWaitSeconds} has elapsed; a timeout surfaces as
+     * {@link KeyVaultErrorCode#TRANSIENT} without running the update.
      *
      * @param dataSource          datasource used for the migration
      * @param dbKind              Quarkus datasource kind ({@code h2}, {@code postgresql}, ...)
@@ -169,19 +167,20 @@ public final class KeyVaultSchemaMigrator {
                               int staleLockSeconds)
             throws SQLException, LiquibaseException {
         long waitSeconds = Math.max(1, lockWaitSeconds);
-        // Liquibase 4.29 removed the Liquibase#setDatabaseChangeLogLockWaitTime/
-        // #setDatabaseChangeLogLockPollRate setters in favour of GlobalConfiguration.
-        // Set both in a child scope so concurrent migrations are unaffected.
-        // The wait time is expressed in minutes; round up so a sub-minute
-        // configured value still waits at least once.
-        long waitMinutes = (waitSeconds + 59L) / 60L;
+        // Our own wait loop has second precision. Liquibase's own lock wait is
+        // kept as a one-minute safety net for the narrow race where a lock
+        // appears between that loop and Liquibase acquiring the lock itself.
+        // Neither setting is a global: the child scope keeps concurrent
+        // migrations independent (Liquibase 4.29 replaced the old setters with
+        // GlobalConfiguration).
+        long safetyNetMinutes = 1L;
         long pollSeconds = 1L;
         try {
             Scope.child(Map.of(
-                            GlobalConfiguration.CHANGELOGLOCK_WAIT_TIME.getKey(), waitMinutes,
+                            GlobalConfiguration.CHANGELOGLOCK_WAIT_TIME.getKey(), safetyNetMinutes,
                             GlobalConfiguration.CHANGELOGLOCK_POLL_RATE.getKey(), pollSeconds),
                     () -> withLiquibase(dataSource, table, changelogTableName, liquibase -> {
-                        handleHeldLock(liquibase, staleLockSeconds);
+                        awaitChangelogLock(liquibase, waitSeconds, staleLockSeconds);
                         liquibase.update(new Contexts(), new LabelExpression());
                         return null;
                     }));
@@ -199,47 +198,58 @@ public final class KeyVaultSchemaMigrator {
     }
 
     /**
-     * Handles an already held changelog lock before the update.
+     * Waits for an already held changelog lock before the update, with second
+     * precision.
      *
-     * <p>A lock older than {@code staleLockSeconds} is force-released (when
-     * stale handling is enabled). A younger lock, or any lock while stale
-     * handling is disabled, is waited on through Liquibase's own lock service
-     * so the configured wait time applies and a timeout is reported as
-     * {@link KeyVaultErrorCode#TRANSIENT}. Waiting explicitly matters because
-     * Liquibase's fast-check can skip lock acquisition when no change set is
-     * pending; an operator-held lock must still fail predictably. The log line
-     * names only the lock id and age, never a secret or connection detail.
+     * <p>{@link Liquibase#listLocks()} returns an empty array when the lock
+     * table has not been created yet, so the first migration never waits. A
+     * lock older than {@code staleLockSeconds} is force-released (when stale
+     * handling is enabled); a younger lock is polled every second until
+     * {@code lockWaitSeconds} has elapsed, then the migration fails as
+     * {@link KeyVaultErrorCode#TRANSIENT} without calling {@code update()}.
+     * Unlike Liquibase's own lock wait (whole minutes), this honours a
+     * sub-minute timeout. The log line names only the lock id and age, never a
+     * secret or connection detail.
      */
-    private static void handleHeldLock(Liquibase liquibase, int staleLockSeconds)
+    private static void awaitChangelogLock(Liquibase liquibase, long lockWaitSeconds,
+                                           int staleLockSeconds)
             throws LiquibaseException {
-        DatabaseChangeLogLock[] locks = liquibase.listLocks();
-        if (locks.length == 0) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if (staleLockSeconds > 0) {
-            for (DatabaseChangeLogLock lock : locks) {
-                Date granted = lock.getLockGranted();
-                if (granted == null) {
-                    continue;
-                }
-                long ageMillis = now - granted.getTime();
-                if (ageMillis > staleLockSeconds * 1000L) {
-                    liquibase.forceReleaseLocks();
-                    LOG.info("Released stale Key Vault DB Liquibase changelog lock id="
-                            + lock.getId() + " ageSeconds=" + (ageMillis / 1000L));
-                    return;
+        long deadline = System.currentTimeMillis() + lockWaitSeconds * 1000L;
+        while (true) {
+            DatabaseChangeLogLock[] locks = liquibase.listLocks();
+            if (locks.length == 0) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (staleLockSeconds > 0) {
+                for (DatabaseChangeLogLock lock : locks) {
+                    Date granted = lock.getLockGranted();
+                    if (granted == null) {
+                        continue;
+                    }
+                    long ageMillis = now - granted.getTime();
+                    if (ageMillis > staleLockSeconds * 1000L) {
+                        liquibase.forceReleaseLocks();
+                        LOG.info("Released stale Key Vault DB Liquibase changelog lock id="
+                                + lock.getId() + " ageSeconds=" + (ageMillis / 1000L));
+                        return;
+                    }
                 }
             }
+            if (now >= deadline) {
+                throw new KeyVaultDbException(KeyVaultErrorCode.TRANSIENT,
+                        "Timed out after " + lockWaitSeconds
+                                + "s waiting for the Key Vault DB Liquibase changelog lock");
+            }
+            try {
+                Thread.sleep(1_000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new KeyVaultDbException(KeyVaultErrorCode.TRANSIENT,
+                        "Interrupted while waiting for the Key Vault DB Liquibase changelog lock",
+                        e);
+            }
         }
-        // A live lock: wait for the configured Liquibase timeout, then let the
-        // normal update path acquire the lock itself. Releasing immediately
-        // avoids holding a lock when no change set is pending.
-        LockService lockService = LockServiceFactory.getInstance()
-                .getLockService(liquibase.getDatabase());
-        lockService.init();
-        lockService.waitForLock();
-        lockService.releaseLock();
     }
 
     /**

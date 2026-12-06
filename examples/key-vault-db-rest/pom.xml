@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.dbsealedsets</groupId><artifactId>key-vault-db-rest</artifactId><version>1.0.0</version>
   <name>Key Vault DB - REST example</name>
-  <properties><compiler-plugin.version>3.13.0</compiler-plugin.version><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><quarkus.platform.version>3.15.3</quarkus.platform.version><quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id><surefire-plugin.version>3.2.5</surefire-plugin.version><tink.version>1.24.0</tink.version><liquibase.version>4.29.2</liquibase.version><osgi-annotation-bundle.version>2.0.0</osgi-annotation-bundle.version></properties>
+  <properties><compiler-plugin.version>3.13.0</compiler-plugin.version><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><quarkus.platform.version>3.15.3</quarkus.platform.version><quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id><surefire-plugin.version>3.5.3</surefire-plugin.version><tink.version>1.24.0</tink.version><liquibase.version>4.29.2</liquibase.version><osgi-annotation-bundle.version>2.0.0</osgi-annotation-bundle.version></properties>
   <dependencyManagement><dependencies><dependency><groupId>${quarkus.platform.group-id}</groupId><artifactId>quarkus-bom</artifactId><version>${quarkus.platform.version}</version><type>pom</type><scope>import</scope></dependency>
     <!-- OSS-only, Liquibase 5.x Community is FSL. -->
     <dependency><groupId>org.liquibase</groupId><artifactId>liquibase-core</artifactId><version>${liquibase.version}</version></dependency>

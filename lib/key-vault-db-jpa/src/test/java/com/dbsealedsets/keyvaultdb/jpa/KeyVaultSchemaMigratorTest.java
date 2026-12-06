@@ -81,6 +81,8 @@ class KeyVaultSchemaMigratorTest {
 
         setChangelogLock(table, true, Timestamp.from(Instant.now()));
 
+        // A one-second budget is honoured exactly: the wait loop has second
+        // precision, unlike Liquibase's whole-minute lock timeout.
         KeyVaultDbException failure = assertThrows(KeyVaultDbException.class,
                 () -> KeyVaultSchemaMigrator.migrate(dataSource, database.dbKind(), table,
                         KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE, 1, 1, 0));
