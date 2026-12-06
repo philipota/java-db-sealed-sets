@@ -34,7 +34,7 @@ class FileKeyProviderTest {
         assertNull(provider.keyFor(2));
         Optional<String> fingerprint = provider.fingerprint(1);
         assertTrue(fingerprint.isPresent());
-        assertEquals(16, fingerprint.get().length());
+        assertEquals(64, fingerprint.get().length());
         assertFalse(fingerprint.get().contains(Base64.getEncoder().encodeToString(raw)));
     }
 

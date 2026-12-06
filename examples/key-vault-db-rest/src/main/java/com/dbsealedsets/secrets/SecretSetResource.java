@@ -82,7 +82,7 @@ public class SecretSetResource {
     @APIResponse(responseCode = "200", description = "Count")
     public Map<String,Long> count(@Parameter(description = "Owner id (UUID).", required = true) @PathParam("ownerId") UUID owner){ Map<String,Long> o = new HashMap<>(); o.put("count", svc.countSets(owner)); return o; }
     @GET @Path("/api/owners/{ownerId}/secret-sets/{id}")
-    @Operation(summary = "READ - Read one set decrypted, by id", description = "Decrypts the set with Tink (AES-256-GCM, AAD = owner:id) and returns its secrets in cleartext.")
+    @Operation(summary = "READ - Read one set decrypted, by id", description = "Decrypts the set with Tink (AES-256-GCM, AAD over owner, set, name and key version) and returns its secrets in cleartext.")
     @APIResponses({ @APIResponse(responseCode = "200", description = "Decrypted set"), @APIResponse(responseCode = "404", description = "Set not found for this owner") })
     public Map<String,String> getById(@Parameter(description = "Owner id (UUID).", required = true) @PathParam("ownerId") UUID owner, @Parameter(description = "Set id, returned by POST create.", required = true) @PathParam("id") UUID id) throws Exception { return svc.readSetById(owner, id); }
     @GET @Path("/api/owners/{ownerId}/secret-sets/{id}/entries/{key}")

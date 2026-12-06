@@ -231,6 +231,8 @@ public class AuthErrorTest {
                 503, "unavailable", "Service temporarily unavailable");
         assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.UNREADABLE,
                 500, "internal", "Internal server error");
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.KEY_MISMATCH,
+                500, "internal", "Internal server error");
         assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.INTERNAL,
                 500, "internal", "Internal server error");
     }

@@ -43,3 +43,15 @@ databaseChangeLog:
             columns:
               - column: {name: owner_id}
               - column: {name: created_at}
+
+  # Row-level key identity: a non-secret pointer to the exact key material used
+  # for the row. Nullable so providers without key identity and pre-existing
+  # rows remain valid.
+  - changeSet:
+      id: 4-key-fingerprint
+      author: keyvaultdb
+      changes:
+        - addColumn:
+            tableName: ${table}
+            columns:
+              - column: {name: key_fingerprint, type: varchar(64)}

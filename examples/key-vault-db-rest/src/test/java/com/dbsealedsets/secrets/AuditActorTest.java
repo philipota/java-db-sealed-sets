@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import com.dbsealedsets.keyvaultdb.KeyProvider;
-import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
@@ -37,7 +36,7 @@ public class AuditActorTest {
 
     private void persistOldVersionSet(UUID owner, UUID id) throws Exception {
         Aead previous = tink.keyFor(1);
-        byte[] aad = (owner + ":" + id).getBytes(StandardCharsets.UTF_8);
+        byte[] aad = aad(owner, id, "legacy-v1", 1);
         byte[] blob = previous.encrypt(encode(Map.of("k", "v")), aad);
         String enc = Base64.getEncoder().encodeToString(blob);
         QuarkusTransaction.requiringNew().run(() -> {
@@ -147,6 +146,16 @@ public class AuditActorTest {
             .body("items[0].actorOwnerId", equalTo(ADMIN.toString()));
 
         svc.deleteSet(owner, setId);
+    }
+
+    private static byte[] aad(UUID owner, UUID id, String name, int keyVersion) {
+        try {
+            Class<?> c = Class.forName("com.dbsealedsets.keyvaultdb.jpa.SecretCodec");
+            java.lang.reflect.Method m = c.getDeclaredMethod(
+                    "aad", UUID.class, UUID.class, String.class, int.class);
+            m.setAccessible(true);
+            return (byte[]) m.invoke(null, owner, id, name, keyVersion);
+        } catch (Exception e) { throw new RuntimeException(e); }
     }
 
     private static byte[] encode(Map<String, String> secrets) {

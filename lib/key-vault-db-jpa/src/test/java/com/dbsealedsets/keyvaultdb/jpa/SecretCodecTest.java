@@ -31,22 +31,8 @@ class SecretCodecTest {
     }
 
     @Test
-    void decodesLegacyFormat() throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(2);
-            out.writeUTF("a");
-            out.writeBoolean(true);
-            out.writeUTF("1");
-            out.writeUTF("b");
-            out.writeBoolean(false);
-        }
-
-        Map<String, String> expected = new LinkedHashMap<>();
-        expected.put("a", "1");
-        expected.put("b", null);
-
-        assertEquals(expected, SecretCodec.decode(bytes.toByteArray()));
+    void rejectsMissingMagic() {
+        assertUnreadable(intBytes(1));
     }
 
     @Test
@@ -57,11 +43,6 @@ class SecretCodecTest {
     }
 
     @Test
-    void rejectsNegativeLegacyCount() {
-        assertUnreadable(intBytes(-1));
-    }
-
-    @Test
     void rejectsNegativeCountInVersion1() throws IOException {
         assertUnreadable(header(1, -1));
     }
@@ -69,11 +50,6 @@ class SecretCodecTest {
     @Test
     void rejectsCountAboveLimit() throws IOException {
         assertUnreadable(header(1, KeyVaultLimits.MAX_ENTRIES + 1));
-    }
-
-    @Test
-    void rejectsLegacyCountAboveLimit() {
-        assertUnreadable(intBytes(KeyVaultLimits.MAX_ENTRIES + 1));
     }
 
     @Test

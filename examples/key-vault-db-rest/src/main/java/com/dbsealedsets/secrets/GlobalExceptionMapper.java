@@ -41,7 +41,7 @@ public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
                 case CONFLICT -> new ErrorMapping(409, "conflict");
                 case KEY_VERSION_UNSUPPORTED -> new ErrorMapping(409, "key_version_unsupported");
                 case TRANSIENT, SCHEMA -> new ErrorMapping(503, "unavailable");
-                case UNREADABLE, INTERNAL -> new ErrorMapping(500, "internal");
+                case UNREADABLE, KEY_MISMATCH, INTERNAL -> new ErrorMapping(500, "internal");
             };
             status = mapping.status();
             error = mapping.error();

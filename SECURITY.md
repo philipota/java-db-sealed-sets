@@ -14,7 +14,7 @@ This document explains how secrets are protected and what to do when a key must 
 | Control | Implementation in this repository |
 |---|---|
 | Encryption at rest | Google Tink `Aead` (AES-256-GCM), 32-byte master key. |
-| Binding | AAD is derived from `ownerId:setId`, so a ciphertext cannot be decrypted for another owner or set. |
+| Binding | AAD covers owner, set id, name and key version, and a per-row key fingerprint identifies the key material used; a ciphertext cannot be decrypted for another owner/set, under a different name or version, or with a different key configured under the same version (`KEY_MISMATCH`). |
 | Authentication | JWT signed with **ML-DSA-65 only** (FIPS 204, Bouncy Castle 1.79). Header `{"alg":"ML-DSA-65","typ":"JWT"}`. The service verifies the signature, `iss`, `aud`, `sub` (UUID), `exp`, optional `nbf`, the `jti` denylist, and the owner `tv`; `iat` is used for the admin cutoff. |
 | Authorisation | `AuthFilter` fails closed on `/api/*` (except the public `/api/auth/refresh` exchange); owner routes require `sub == {ownerId}` unless the caller has `admin`. Admin routes require `admin`. |
 | Audit | Sensitive actions write audit rows; audit insert failures are treated as failures (fail-closed behaviour for audited operations). |

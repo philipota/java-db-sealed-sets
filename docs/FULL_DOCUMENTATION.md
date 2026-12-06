@@ -34,7 +34,7 @@ The project stores **secret sets** (maps of `key -> value` strings) encrypted in
 - An owner can have many **secret sets**.
 - Each set has its own UUID (`id`) and a `name` label (not unique).
 - Values are encrypted with **Google Tink AES-256-GCM** before storage.
-- The AAD binds ciphertext to `ownerId:setId`, so a ciphertext cannot be decrypted for another owner/set.
+- The AAD binds ciphertext to `ownerId`, `setId`, `name` and `keyVersion`, so a ciphertext cannot be decrypted for another owner/set, or under a different name or key version.
 
 ### Main components
 
@@ -104,7 +104,7 @@ flowchart TD
       C["key-vault-db-core<br/>KeyVaultDb API<br/>SecretSetInfo / KeyProvider / KeyVaultTableName"]
     end
     DB[("Relational database")]
-    T["Tink AES-256-GCM<br/>AAD = ownerId:setId"]
+    T["Tink AES-256-GCM<br/>AAD = owner/set/name/key version"]
     REST --> Q
     SJ --> Q
     SK --> Q
@@ -135,7 +135,7 @@ sequenceDiagram
     Auth->>Auth: verify signature + claims + revocation/version
     Auth->>API: authorized request
     API->>KV: create/read/update/delete (JpaKeyVaultDb)
-    KV->>KV: encrypt/decrypt with Tink (AAD ownerId:setId)
+    KV->>KV: encrypt/decrypt with Tink (AAD owner/set/name/key version)
     KV->>EM: persist/find/query/lock
     EM->>DB: SQL (via Hibernate)
     DB-->>EM: rows
@@ -186,7 +186,7 @@ The REST example manages its own schema with one Liquibase changelog (`classpath
 ### Secret encryption
 
 - Algorithm: AES-256-GCM via Google Tink `Aead`.
-- AAD: derived from `ownerId:setId` (binds ciphertext to owner and set).
+- AAD: length-prefixed frame (`KVDB-AAD-2`, owner, set, name, key version) that binds ciphertext to the full row identity.
 - Payload encoding: stable binary codec (`SecretCodec`) for `Map<String,String>`.
 - Decryption failures, wrong owner and missing set currently surface as the single `KeyVaultDbException` type with a generic message. Typed error codes (`NOT_FOUND_OR_DENIED`, `KEY_VERSION_UNSUPPORTED`, `UNREADABLE`, `VALIDATION`, `CONFLICT`, `TRANSIENT`) are on the roadmap ([item 4](LIBRARY_ROADMAP.md#4-input-limits-and-error-taxonomy-high)).
 

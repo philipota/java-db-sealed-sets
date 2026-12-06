@@ -24,8 +24,8 @@ have many sets, and each set is a map of string keys to string values.
 
 Values are encrypted with Google Tink **AES-256-GCM** before they are written and
 decrypted after they are read. The associated data binds every ciphertext to
-exactly one owner and one set (`ownerId:setId`): copying a row to another owner
-or set makes decryption fail.
+exactly one owner, set, name and key version: copying a row to another owner,
+set or name, or changing its key version, makes decryption fail.
 
 > One owner -> many sets. The set id is the identity; the label is only a label.
 > Secret values are never stored in clear; the owner id and set name are unencrypted metadata.
@@ -37,7 +37,7 @@ or set makes decryption fail.
 
 ## Features
 
-- **Authenticated encryption** — Tink AES-256-GCM, 32-byte master key, AAD `ownerId:setId`.
+- **Authenticated encryption** — Tink AES-256-GCM, 32-byte master key, AAD over owner, set, name and key version.
 - **JPA/Hibernate implementation** — `JpaKeyVaultDb` uses `EntityManager`/JPQL and `@Version` (no manual JDBC SQL in the library).
 - **Liquibase migrations** — library schema in `keyvaultdb_changelog` (a custom prefix/schema gets a derived `keyvaultdb_<hash>_chglog`); REST example application schema in Liquibase's default `DATABASECHANGELOG`.
 - **6 db-kinds** — `h2`, `mariadb`, `mssql`, `mysql`, `oracle`, `postgresql`, each covered by one declarative Liquibase changelog per module.

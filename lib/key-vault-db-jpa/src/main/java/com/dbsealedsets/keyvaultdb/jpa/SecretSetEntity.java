@@ -42,6 +42,9 @@ public class SecretSetEntity {
     @Column(name = "key_version", nullable = false)
     private int keyVersion;
 
+    @Column(name = "key_fingerprint", length = 64)
+    private String keyFingerprint;
+
     @JdbcTypeCode(SqlTypes.CLOB)
     @Column(name = "encrypted_blob", nullable = false)
     private String encryptedBlob;
@@ -88,6 +91,14 @@ public class SecretSetEntity {
 
     public void setKeyVersion(int keyVersion) {
         this.keyVersion = keyVersion;
+    }
+
+    public String getKeyFingerprint() {
+        return keyFingerprint;
+    }
+
+    public void setKeyFingerprint(String keyFingerprint) {
+        this.keyFingerprint = keyFingerprint;
     }
 
     public String getEncryptedBlob() {

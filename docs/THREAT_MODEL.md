@@ -29,13 +29,13 @@ repository.
 | Threat | Mitigation | Status |
 |---|---|---|
 | Brute force on tokens | Short-lived access tokens with refresh-token rotation; per-token denylist (`jti`); owner `token_version` bump on rotation; DB-backed rate limiting on `/api/*` (fixed window). | Mitigated |
-| Brute force on ciphertext | AES-256-GCM with 256-bit master keys; AAD binding prevents moving a ciphertext to another owner/set. It does not prevent replaying an older ciphertext for the same owner/set while the previous key is configured (see residual risk). | Mitigated for confidentiality; replay is residual |
+| Brute force on ciphertext | AES-256-GCM with 256-bit master keys; AAD binding prevents moving a ciphertext to another owner/set, or reusing it under a different name or key version. It does not prevent replaying a complete, internally consistent row for the same owner/set (see residual risk). | Mitigated for confidentiality; replay is residual |
 | Quantum adversary (Grover on AES) | AES-256 retains ~128 bits of post-quantum security; no change required. | Accepted |
 | Quantum adversary (Shor on RSA/ECDSA) | JWTs are signed with **ML-DSA-65 only** (FIPS 204, Bouncy Castle). There is no RSA/EC signature path. | Mitigated (design) |
 | Token replay / reuse | Refresh-token rotation with atomic consumption; reuse revokes the whole owner family, bumps `token_version` and audits `REFRESH_TOKEN_REUSED`. | Mitigated |
 | Token theft (single token) | Per-token `jti` denylist and global admin cutoff (`/api/admin/tokens/...`). | Mitigated |
 | Cross-owner data access | `AuthFilter` requires `sub == {ownerId}` unless admin; SQL/JPQL predicates are scoped by `owner_id`; AAD mismatch fails decryption. | Mitigated |
-| Data tampering in DB | AES-256-GCM authentication tag and AAD `ownerId:setId` protect the encrypted value blob. `owner_id`, `name` and `key_version` are unauthenticated metadata, and an older ciphertext can be replayed while the previous key is configured. | Partially mitigated |
+| Data tampering in DB | AES-256-GCM authentication tag and AAD `ownerId`, `setId`, `name` and `key_version` protect the encrypted value blob, and a per-row key fingerprint detects a key substituted under the same version. A full-row replay (ciphertext plus matching metadata) remains possible. | Partially mitigated |
 | Audit tampering | Audit rows are written in the business transaction (fail-closed); retention purge is auditable (`AUDIT_PURGED`). No WORM/signed export. | Partially mitigated |
 | Secret leakage via logs/errors | Generic client messages; stack traces stay in logs with request id; keys and tokens never logged. | Mitigated |
 | Rate-limit bypass / DoS | DB-backed fixed window shared across replicas; fail-open on DB outage (availability over strictness). | Partially mitigated |
@@ -45,17 +45,16 @@ repository.
 | Social engineering / phishing | Out of scope of this service; rely on organisational controls. | Out of scope |
 | Prompt injection against LLM tooling | Out of scope; the service embeds no LLM. | Out of scope |
 
-## Residual risk: unauthenticated metadata and ciphertext replay
+## Residual risk: ciphertext replay
 
-AES-256-GCM with AAD `ownerId:setId` authenticates the **encrypted value blob** and binds it to one owner and one set. It does **not** authenticate the row's `owner_id`, `name` or `key_version` columns, and the library keeps no per-row sequence or anti-replay state.
+AES-256-GCM with AAD v2 authenticates the **encrypted value blob** and binds it to the row's `owner_id`, `set` id, `name` and `key_version`. A per-row `key_fingerprint` additionally records the full SHA-256 identity of the key material used for that version, so reading or rotating a row with a different key configured under the same version fails with `KEY_MISMATCH`. The library still keeps no per-row sequence or anti-replay state.
 
 Consequences of database write access:
 
-- An attacker can change the set `name` (the label) without detection; the value blob still decrypts.
-- An attacker can change `owner_id` or `key_version`, but decryption then uses the wrong AAD or key and fails. The row becomes unreadable rather than forged.
-- An attacker can replace a current ciphertext with an older valid ciphertext for the **same** owner and set, and restore the matching old `key_version`. While the previous key is still configured, the library decrypts and returns the stale secret values. This is a replay, not a confidentiality break: the attacker cannot read or forge values without the keys.
+- Changing the set `name`, `owner_id`, `key_version` or the configured key material without updating the blob makes the row unreadable; the error is `UNREADABLE` for an AAD mismatch and `KEY_MISMATCH` for a key-identity mismatch.
+- An attacker can replay a complete, internally consistent older row for the **same** owner and set: the old ciphertext together with its matching `name`, `key_version` and `key_fingerprint`. While the old key version is still configured, the library decrypts and returns the stale secret values. This is a replay, not a confidentiality break: the attacker cannot read or forge values without the keys.
 
-The residual risk is accepted. Mitigations are operational: restrict database write access, retain audit/backup history, complete rotation promptly, retire the previous key as soon as rotation finishes, and treat unexplained `key_version` regressions or stale values as an incident. A future library change could bind metadata into the AAD or add a version/sequence check, but that is not implemented today.
+The replay residual risk is accepted. Mitigations are operational: restrict database write access, retain audit/backup history, complete rotation promptly, retire the previous key as soon as rotation finishes, and treat unexplained `key_version` regressions or stale values as an incident. A future library change could add a version/sequence check or external anti-replay state, but that is not implemented today.
 
 ## Brute force
 

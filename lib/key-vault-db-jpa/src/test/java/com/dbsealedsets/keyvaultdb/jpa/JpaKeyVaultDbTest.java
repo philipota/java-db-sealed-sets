@@ -22,6 +22,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityTransaction;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -29,10 +31,13 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -369,6 +374,46 @@ class JpaKeyVaultDbTest {
                 () -> readWrite(db -> db.readSet(owner, setId)));
     }
 
+    @Test
+    void aadBindsCiphertextToName() {
+        UUID owner = UUID.randomUUID();
+        UUID setId = readWrite(db -> db.createSet(owner, "original-name", Map.of("a", "1")));
+
+        // Only the name column changes. Owner, set and key version are untouched,
+        // so only the name component of the AAD can reject the read.
+        updateName(setId, "tampered-name");
+
+        assertCode(KeyVaultErrorCode.UNREADABLE,
+                () -> readWrite(db -> db.readSet(owner, setId)));
+    }
+
+    @Test
+    void keyFingerprintMismatchIsRejectedOnReadAndRotation() {
+        UUID owner = UUID.randomUUID();
+        UUID setId = readWrite(db -> db.createSet(owner, "name", Map.of("a", "1")));
+        assertEquals(2, storedKeyVersion(setId));
+        assertNotNull(storedKeyFingerprint(setId));
+
+        // Same version number, different key material: the row-level fingerprint
+        // no longer matches the configured key.
+        keyProvider.set(2, PREVIOUS_KEY, null);
+
+        assertCode(KeyVaultErrorCode.KEY_MISMATCH,
+                () -> readWrite(db -> db.readSet(owner, setId)));
+        assertCode(KeyVaultErrorCode.KEY_MISMATCH,
+                () -> readWrite(db -> db.rotateSet(owner, setId)));
+    }
+
+    @Test
+    void providerWithoutFingerprintsStillWorks() {
+        keyProvider = new MutableKeyProvider(2, CURRENT_KEY, PREVIOUS_KEY, false);
+        UUID owner = UUID.randomUUID();
+        UUID setId = readWrite(db -> db.createSet(owner, "name", Map.of("a", "1")));
+
+        assertNull(storedKeyFingerprint(setId));
+        assertEquals(Map.of("a", "1"), readWrite(db -> db.readSet(owner, setId)));
+    }
+
     private <T> T readWrite(Function<KeyVaultDb, T> operation) {
         EntityManager entityManager = entityManagerFactory.createEntityManager();
         EntityTransaction transaction = entityManager.getTransaction();
@@ -412,9 +457,28 @@ class JpaKeyVaultDbTest {
         }
     }
 
+    private String storedKeyFingerprint(UUID setId) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "select key_fingerprint from kv_secret_sets where id = ?")) {
+            statement.setString(1, setId.toString());
+            try (ResultSet result = statement.executeQuery()) {
+                assertTrue(result.next(), "missing row " + setId);
+                return result.getString(1);
+            }
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private void updateOwner(UUID setId, UUID ownerId) {
         execute("update kv_secret_sets set owner_id = ? where id = ?",
                 ownerId.toString(), setId.toString());
+    }
+
+    private void updateName(UUID setId, String name) {
+        execute("update kv_secret_sets set name = ? where id = ?",
+                name, setId.toString());
     }
 
     private void updateCreatedAt(UUID setId, long epochMicros) {
@@ -440,8 +504,16 @@ class JpaKeyVaultDbTest {
         private int currentVersion;
         private Aead current;
         private Aead previous;
+        private final boolean exposeFingerprints;
+        private final Map<Integer, String> fingerprints = new LinkedHashMap<>();
 
         private MutableKeyProvider(int currentVersion, byte[] currentKey, byte[] previousKey) {
+            this(currentVersion, currentKey, previousKey, true);
+        }
+
+        private MutableKeyProvider(int currentVersion, byte[] currentKey, byte[] previousKey,
+                                   boolean exposeFingerprints) {
+            this.exposeFingerprints = exposeFingerprints;
             set(currentVersion, currentKey, previousKey);
         }
 
@@ -449,6 +521,13 @@ class JpaKeyVaultDbTest {
             this.currentVersion = currentVersion;
             this.current = aead(currentKey);
             this.previous = previousKey == null ? null : aead(previousKey);
+            fingerprints.clear();
+            if (exposeFingerprints) {
+                fingerprints.put(currentVersion, fingerprint(currentKey));
+                if (previousKey != null) {
+                    fingerprints.put(currentVersion - 1, fingerprint(previousKey));
+                }
+            }
         }
 
         @Override
@@ -466,10 +545,24 @@ class JpaKeyVaultDbTest {
             return currentVersion;
         }
 
+        @Override
+        public Optional<String> fingerprint(int version) {
+            return Optional.ofNullable(fingerprints.get(version));
+        }
+
         private static Aead aead(byte[] raw) {
             try {
                 return new AesGcmJce(raw.clone());
             } catch (GeneralSecurityException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        private static String fingerprint(byte[] raw) {
+            try {
+                return java.util.HexFormat.of().formatHex(
+                        MessageDigest.getInstance("SHA-256").digest(raw));
+            } catch (NoSuchAlgorithmException e) {
                 throw new IllegalStateException(e);
             }
         }

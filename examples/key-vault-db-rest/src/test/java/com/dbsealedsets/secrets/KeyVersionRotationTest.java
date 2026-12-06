@@ -13,7 +13,6 @@ import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -66,8 +65,14 @@ public class KeyVersionRotationTest {
     @Inject EntityManager em;
     @Inject ObjectMapper mapper;
 
-    private static byte[] aad(UUID owner, UUID id) {
-        return (owner + ":" + id).getBytes(StandardCharsets.UTF_8);
+    private static byte[] aad(UUID owner, UUID id, String name, int keyVersion) {
+        try {
+            Class<?> c = Class.forName("com.dbsealedsets.keyvaultdb.jpa.SecretCodec");
+            java.lang.reflect.Method m = c.getDeclaredMethod(
+                    "aad", UUID.class, UUID.class, String.class, int.class);
+            m.setAccessible(true);
+            return (byte[]) m.invoke(null, owner, id, name, keyVersion);
+        } catch (Exception e) { throw new RuntimeException(e); }
     }
 
     /** A newly created row is tagged with the configured current version and is
@@ -82,7 +87,8 @@ public class KeyVersionRotationTest {
             Aead current = tink.keyFor(row.keyVersion());
             assertNotNull(current);
             String blob = readBlob(row.id());
-            byte[] plain = current.decrypt(Base64.getDecoder().decode(blob), aad(owner, row.id()));
+            byte[] plain = current.decrypt(Base64.getDecoder().decode(blob),
+                    aad(owner, row.id(), row.name(), row.keyVersion()));
             assertEquals("p1", decode(plain).get("password"));
             assertEquals("p1", svc.readSetById(owner, row.id()).get("password"));
         } finally {
@@ -100,12 +106,13 @@ public class KeyVersionRotationTest {
 
         UUID owner = UuidV7.generate();
         UUID id = UuidV7.generate();
-        byte[] aad = aad(owner, id);
-        byte[] v1Blob = previous.encrypt(encode(Map.of("k", "from-v1")), aad);
+        String name = "legacy-v1";
+        byte[] v1Aad = aad(owner, id, name, 1);
+        byte[] v1Blob = previous.encrypt(encode(Map.of("k", "from-v1")), v1Aad);
         // Distinct keys: the current key cannot read a v1 blob.
-        assertThrows(Exception.class, () -> current.decrypt(v1Blob, aad));
+        assertThrows(Exception.class, () -> current.decrypt(v1Blob, v1Aad));
 
-        QuarkusTransaction.requiringNew().run(() -> insertRow(id, owner, "legacy-v1", 1, Base64.getEncoder().encodeToString(v1Blob)));
+        QuarkusTransaction.requiringNew().run(() -> insertRow(id, owner, name, 1, Base64.getEncoder().encodeToString(v1Blob)));
 
         // Read while still tagged v1: keyFor(1) resolves to the previous key.
         assertEquals("from-v1", svc.readSetById(owner, id).get("k"));
@@ -118,8 +125,9 @@ public class KeyVersionRotationTest {
 
         // After rotation the blob is readable with current only.
         byte[] rotatedBlob = Base64.getDecoder().decode(readBlob(id));
-        assertEquals("from-v1", decode(current.decrypt(rotatedBlob, aad)).get("k"));
-        assertThrows(Exception.class, () -> previous.decrypt(rotatedBlob, aad));
+        byte[] rotatedAad = aad(owner, id, name, 2);
+        assertEquals("from-v1", decode(current.decrypt(rotatedBlob, rotatedAad)).get("k"));
+        assertThrows(Exception.class, () -> previous.decrypt(rotatedBlob, rotatedAad));
         assertEquals("from-v1", svc.readSetById(owner, id).get("k"));
 
         svc.deleteSet(owner, id);

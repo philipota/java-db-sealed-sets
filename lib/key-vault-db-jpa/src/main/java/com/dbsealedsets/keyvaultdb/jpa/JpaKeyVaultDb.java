@@ -28,6 +28,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -54,6 +55,8 @@ public class JpaKeyVaultDb implements KeyVaultDb {
             "Stored secret set cannot be decrypted";
     private static final String KEY_VERSION_UNSUPPORTED =
             "Stored key version is no longer supported";
+    private static final String KEY_MISMATCH =
+            "Stored key does not match the configured key for this version";
     private static final String ENCRYPTION_FAILED =
             "Secret set cannot be encrypted";
     private static final String CONFLICT =
@@ -94,7 +97,9 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         entity.setOwnerId(ownerId);
         entity.setName(name);
         entity.setKeyVersion(snapshot.version());
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setKeyFingerprint(snapshot.fingerprint());
+        entity.setEncryptedBlob(encrypt(ownerId, setId, name, snapshot.version(),
+                secrets, snapshot.aead()));
         persist(entity);
         flush();
         return setId;
@@ -107,7 +112,9 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         KeyVaultValidation.requireSetId(setId);
 
         SecretSetEntity entity = findOwned(ownerId, setId);
-        return decrypt(ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion());
+        verifyFingerprint(entity);
+        return decrypt(ownerId, setId, entity.getName(), entity.getKeyVersion(),
+                entity.getEncryptedBlob());
     }
 
     @Override
@@ -119,8 +126,10 @@ public class JpaKeyVaultDb implements KeyVaultDb {
 
         KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setEncryptedBlob(encrypt(ownerId, setId, entity.getName(), snapshot.version(),
+                secrets, snapshot.aead()));
         entity.setKeyVersion(snapshot.version());
+        entity.setKeyFingerprint(snapshot.fingerprint());
         flush();
     }
 
@@ -134,11 +143,15 @@ public class JpaKeyVaultDb implements KeyVaultDb {
 
         KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
+        verifyFingerprint(entity);
         Map<String, String> secrets = new LinkedHashMap<>(
-                decrypt(ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion()));
+                decrypt(ownerId, setId, entity.getName(), entity.getKeyVersion(),
+                        entity.getEncryptedBlob()));
         secrets.put(key, value);
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setEncryptedBlob(encrypt(ownerId, setId, entity.getName(), snapshot.version(),
+                secrets, snapshot.aead()));
         entity.setKeyVersion(snapshot.version());
+        entity.setKeyFingerprint(snapshot.fingerprint());
         flush();
     }
 
@@ -151,13 +164,17 @@ public class JpaKeyVaultDb implements KeyVaultDb {
 
         KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
+        verifyFingerprint(entity);
         Map<String, String> secrets = new LinkedHashMap<>(
-                decrypt(ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion()));
+                decrypt(ownerId, setId, entity.getName(), entity.getKeyVersion(),
+                        entity.getEncryptedBlob()));
         if (secrets.remove(key) == null) {
             return;
         }
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setEncryptedBlob(encrypt(ownerId, setId, entity.getName(), snapshot.version(),
+                secrets, snapshot.aead()));
         entity.setKeyVersion(snapshot.version());
+        entity.setKeyFingerprint(snapshot.fingerprint());
         flush();
     }
 
@@ -325,14 +342,34 @@ public class JpaKeyVaultDb implements KeyVaultDb {
      */
     private boolean rotateLocked(UUID ownerId, UUID setId, KeySnapshot snapshot,
                                  SecretSetEntity entity) {
+        verifyFingerprint(entity);
         if (entity.getKeyVersion() == snapshot.version()) {
             return false;
         }
         Map<String, String> secrets = decrypt(
-                ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion());
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+                ownerId, setId, entity.getName(), entity.getKeyVersion(),
+                entity.getEncryptedBlob());
+        entity.setEncryptedBlob(encrypt(ownerId, setId, entity.getName(), snapshot.version(),
+                secrets, snapshot.aead()));
         entity.setKeyVersion(snapshot.version());
+        entity.setKeyFingerprint(snapshot.fingerprint());
         return true;
+    }
+
+    /**
+     * Rejects a row whose stored key fingerprint no longer matches the key the
+     * provider exposes for that version. A null fingerprint (provider without
+     * identity, or an older row) skips the check.
+     */
+    private void verifyFingerprint(SecretSetEntity entity) {
+        String stored = entity.getKeyFingerprint();
+        if (stored == null) {
+            return;
+        }
+        Optional<String> current = keyProvider.fingerprint(entity.getKeyVersion());
+        if (current.isPresent() && !stored.equals(current.get())) {
+            throw new KeyVaultDbException(KeyVaultErrorCode.KEY_MISMATCH, KEY_MISMATCH);
+        }
     }
 
     /** Metadata projection: never selects {@code encrypted_blob}. */
@@ -425,13 +462,16 @@ public class JpaKeyVaultDb implements KeyVaultDb {
             throw new KeyVaultDbException(KeyVaultErrorCode.INTERNAL,
                     "No encryption key is configured for the current version");
         }
-        return new KeySnapshot(version, aead);
+        return new KeySnapshot(version, aead,
+                keyProvider.fingerprint(version).orElse(null));
     }
 
-    private String encrypt(UUID ownerId, UUID setId, Map<String, String> secrets, Aead aead) {
+    private String encrypt(UUID ownerId, UUID setId, String name, int keyVersion,
+                           Map<String, String> secrets, Aead aead) {
         byte[] plain = SecretCodec.encode(secrets);
         try {
-            byte[] blob = aead.encrypt(plain, SecretCodec.aad(ownerId, setId));
+            byte[] blob = aead.encrypt(plain,
+                    SecretCodec.aad(ownerId, setId, name, keyVersion));
             return Base64.getEncoder().encodeToString(blob);
         } catch (GeneralSecurityException e) {
             throw new KeyVaultDbException(KeyVaultErrorCode.INTERNAL, ENCRYPTION_FAILED, e);
@@ -440,8 +480,8 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         }
     }
 
-    private Map<String, String> decrypt(UUID ownerId, UUID setId,
-                                        String encryptedBlob, int keyVersion) {
+    private Map<String, String> decrypt(UUID ownerId, UUID setId, String name,
+                                        int keyVersion, String encryptedBlob) {
         if (encryptedBlob == null
                 || encryptedBlob.length() > KeyVaultLimits.MAX_BASE64_CHARS) {
             throw new KeyVaultDbException(KeyVaultErrorCode.UNREADABLE, UNREADABLE);
@@ -459,7 +499,7 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         }
         byte[] plain;
         try {
-            plain = aead.decrypt(blob, SecretCodec.aad(ownerId, setId));
+            plain = aead.decrypt(blob, SecretCodec.aad(ownerId, setId, name, keyVersion));
         } catch (GeneralSecurityException e) {
             throw new KeyVaultDbException(KeyVaultErrorCode.UNREADABLE, UNREADABLE, e);
         }
@@ -478,6 +518,6 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
     }
 
-    private record KeySnapshot(int version, Aead aead) {
+    private record KeySnapshot(int version, Aead aead, String fingerprint) {
     }
 }

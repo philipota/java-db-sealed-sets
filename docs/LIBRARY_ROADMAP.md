@@ -19,7 +19,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 | 3. Naming, configuration and schema correctness | High | in progress | Compose instead of replacing the application's naming strategy; make prefix/schema build-time-fixed and treat schema as a real schema. |
 | 4. Input limits and error taxonomy | High | in progress | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
 | 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
-| 6. Key identity and lifecycle | High | in progress | A key id/fingerprint bound to the version, rejection of identical current/previous keys, and `FileKeyProvider` tests. |
+| 6. Key identity and lifecycle | High | in progress | A row-level key fingerprint bound to each write, rejection of identical current/previous keys, and `FileKeyProvider` tests. KMS/key-id lifecycle remains out of scope. |
 | 7. Shippable artifact | High/Medium | planned | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
 | 8. Production test suite | High | planned | The failure-mode tests that gate a production release. |
 
@@ -118,11 +118,11 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 6. Key identity and lifecycle (High)
 
-**Current state (in progress).** `KeyProvider.fingerprint(version)` exposes a non-secret truncated SHA-256 of the key material, `FileKeyProvider` logs each version's fingerprint at startup and rejects identical current/previous keys with `VALIDATION`, and its failure modes are covered by unit tests. Still missing: binding a key id/fingerprint into each stored row (row-level key-id binding) and a fuller lifecycle/retirement model.
+**Current state (in progress).** `KeyProvider.fingerprint(version)` exposes a non-secret full SHA-256 of the key material, `FileKeyProvider` logs each version's fingerprint at startup and rejects identical current/previous keys with `VALIDATION`, and its failure modes are covered by unit tests. Row-level fingerprint binding has landed: each write and rotation stores the fingerprint in `key_fingerprint`, and reads/rotations fail with `KEY_MISMATCH` when the configured key for that version differs. Still missing: a fuller lifecycle/retirement model. KMS integration and an external key-id lifecycle remain out of scope for the library.
 
 **Work.**
 
-- Bind a non-secret key id/fingerprint to each version; log the current fingerprint at startup without logging key material.
+- Bind a non-secret key fingerprint to each stored row and log the current fingerprint at startup without logging key material.
 - Reject identical current and previous keys at startup.
 - Keep `keyFor(version)` behavior explicit for current, previous and unsupported versions.
 - Add `FileKeyProvider` tests for missing files, wrong sizes, valid base64, invalid base64, unreadable paths and duplicate keys.

@@ -9,7 +9,6 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
@@ -26,8 +25,14 @@ public class CryptoRotationTest {
     @Inject KeyRotationService rotation;
     @Inject ObjectMapper mapper;
 
-    private static byte[] aad(UUID owner, UUID id) {
-        return (owner + ":" + id).getBytes(StandardCharsets.UTF_8);
+    private static byte[] aad(UUID owner, UUID id, String name, int keyVersion) {
+        try {
+            Class<?> c = Class.forName("com.dbsealedsets.keyvaultdb.jpa.SecretCodec");
+            java.lang.reflect.Method m = c.getDeclaredMethod(
+                    "aad", UUID.class, UUID.class, String.class, int.class);
+            m.setAccessible(true);
+            return (byte[]) m.invoke(null, owner, id, name, keyVersion);
+        } catch (Exception e) { throw new RuntimeException(e); }
     }
 
     @Test
@@ -42,9 +47,10 @@ public class CryptoRotationTest {
         assertNotNull(previousKey, "the previous key must be available");
         assertNotNull(currentKey);
 
-        byte[] blob = previousKey.encrypt(encode(Map.of("k", "v1")), aad(owner, id));
+        byte[] previousAad = aad(owner, id, "old-version", previous);
+        byte[] blob = previousKey.encrypt(encode(Map.of("k", "v1")), previousAad);
         // The two versions must be distinct keys: v(n) cannot decrypt a v(n-1) blob.
-        assertThrows(Exception.class, () -> currentKey.decrypt(blob, aad(owner, id)));
+        assertThrows(Exception.class, () -> currentKey.decrypt(blob, previousAad));
 
         QuarkusTransaction.requiringNew().run(() -> insertRow(id, owner, "old-version", previous, Base64.getEncoder().encodeToString(blob)));
 
@@ -58,9 +64,10 @@ public class CryptoRotationTest {
 
         assertEquals("v1", svc.readSetById(owner, id).get("k"));
         byte[] rotatedBlob = Base64.getDecoder().decode(readBlob(id));
-        assertThrows(Exception.class, () -> previousKey.decrypt(rotatedBlob, aad(owner, id)));
+        byte[] rotatedAad = aad(owner, id, "old-version", current);
+        assertThrows(Exception.class, () -> previousKey.decrypt(rotatedBlob, rotatedAad));
         assertArrayEquals(encode(Map.of("k", "v1")),
-                currentKey.decrypt(rotatedBlob, aad(owner, id)));
+                currentKey.decrypt(rotatedBlob, rotatedAad));
 
         svc.deleteSet(owner, id);
     }

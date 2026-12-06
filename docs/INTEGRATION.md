@@ -27,7 +27,7 @@ flowchart LR
     APP["Application bean"] --> API["KeyVaultDb"]
     API --> JPA["JpaKeyVaultDb"]
     JPA --> EM["EntityManager<br/>JPA/Hibernate"]
-    JPA --> TINK["Tink AES-256-GCM<br/>AAD = ownerId:setId"]
+    JPA --> TINK["Tink AES-256-GCM<br/>AAD = owner/set/name/key version"]
     EM --> DB[("Configured datasource")]
 ```
 
@@ -121,7 +121,7 @@ public class CredentialStore {
 
 ### Behaviour notes
 
-- **Encryption**: Tink AES-256-GCM. AAD binds ciphertext to `ownerId + ":" + setId`.
+- **Encryption**: Tink AES-256-GCM. A length-prefixed AAD binds ciphertext to `ownerId`, `setId`, `name` and `keyVersion`.
 - **Persistence**: JPA/Hibernate (`JpaKeyVaultDb`) with `@Version` and pessimistic lock for write paths.
 - **Errors**: invalid owner/set access returns a stable "not found or access denied" style message. Today the library exposes a single `KeyVaultDbException` type with generic messages; typed error codes are planned in [roadmap item 4](LIBRARY_ROADMAP.md#4-input-limits-and-error-taxonomy-high).
 - **Table**: default `kv_secret_sets` (or `[schema.]<prefix>secret_sets`).

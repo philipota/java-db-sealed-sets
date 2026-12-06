@@ -164,13 +164,13 @@ public class FileKeyProvider implements KeyProvider {
         throw new KeyVaultDbException(GENERIC_ERROR);
     }
 
-    /** Non-secret identity: first 16 hex characters of SHA-256 over the raw key. */
+    /** Non-secret identity: full SHA-256 hex (64 characters) over the raw key. */
     private static String fingerprint(byte[] raw) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw);
             String hex = HexFormat.of().formatHex(digest);
             Arrays.fill(digest, (byte) 0);
-            return hex.substring(0, 16);
+            return hex;
         } catch (NoSuchAlgorithmException e) {
             throw new KeyVaultDbException(GENERIC_ERROR, e);
         }

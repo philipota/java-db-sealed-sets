@@ -8,7 +8,6 @@ import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Base64;
 import java.util.Map;
@@ -79,14 +78,28 @@ public class KeyRotationTest {
         QuarkusTransaction.requiringNew().run(() -> {
             try {
                 SecretSetEntity entity = em.find(SecretSetEntity.class, id);
-                byte[] aad = (owner + ":" + id).getBytes(StandardCharsets.UTF_8);
+                byte[] aad = aad(owner, id, entity.getName(), entity.getKeyVersion());
                 byte[] plain = current.decrypt(Base64.getDecoder().decode(entity.getEncryptedBlob()), aad);
-                entity.setEncryptedBlob(Base64.getEncoder().encodeToString(previous.encrypt(plain, aad)));
+                byte[] previousAad = aad(owner, id, entity.getName(), previousVersion);
+                entity.setEncryptedBlob(Base64.getEncoder().encodeToString(previous.encrypt(plain, previousAad)));
                 entity.setKeyVersion(previousVersion);
+                entity.setKeyFingerprint(tink.fingerprint(previousVersion).orElse(null));
             } catch (GeneralSecurityException e) {
                 throw new IllegalStateException(e);
             }
         });
+    }
+
+    private static byte[] aad(UUID owner, UUID id, String name, int keyVersion) {
+        try {
+            Class<?> c = Class.forName("com.dbsealedsets.keyvaultdb.jpa.SecretCodec");
+            java.lang.reflect.Method m = c.getDeclaredMethod(
+                    "aad", UUID.class, UUID.class, String.class, int.class);
+            m.setAccessible(true);
+            return (byte[]) m.invoke(null, owner, id, name, keyVersion);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private int readKeyVersion(UUID id) {

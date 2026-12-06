@@ -32,10 +32,6 @@ import java.util.UUID;
  *     value bytes    UTF-8     only when present = 1
  * </pre>
  *
- * <p>The decoder also accepts the pre-magic legacy layout ({@code int count},
- * then {@code writeUTF(key)}, {@code writeBoolean(present)}, optional
- * {@code writeUTF(value)}) so rows written by earlier versions remain readable.
- *
  * <p>Encoding validates the documented limits before writing a single byte.
  * Decoding never trusts a stored length: every length is range-checked against
  * the limits and the remaining input before an array is allocated.
@@ -45,6 +41,10 @@ final class SecretCodec {
     private static final int MAGIC = 0x4B564431;
     private static final int FORMAT_VERSION = 1;
     private static final int HEADER_BYTES = 4 + 1 + 4;
+
+    /** Fixed-size domain separation tag for the AAD frame. */
+    private static final byte[] AAD_DOMAIN_TAG =
+            "KVDB-AAD-2".getBytes(StandardCharsets.US_ASCII);
 
     private static final String UNREADABLE = "Stored secret set cannot be decrypted";
 
@@ -97,24 +97,14 @@ final class SecretCodec {
         }
         Map<String, String> secrets;
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain))) {
-            int first = in.readInt();
-            if (first == MAGIC) {
-                if (in.readUnsignedByte() != FORMAT_VERSION) {
-                    throw unreadable(null);
-                }
-                int size = in.readInt();
-                if (size < 0 || size > KeyVaultLimits.MAX_ENTRIES) {
-                    throw unreadable(null);
-                }
-                secrets = decodeVersion1(in, size);
-            } else {
-                // Legacy fallback: rows written before the magic/version header used
-                // `int count` directly, so accept them to keep old data readable.
-                if (first < 0 || first > KeyVaultLimits.MAX_ENTRIES) {
-                    throw unreadable(null);
-                }
-                secrets = decodeLegacy(in, first);
+            if (in.readInt() != MAGIC || in.readUnsignedByte() != FORMAT_VERSION) {
+                throw unreadable(null);
             }
+            int size = in.readInt();
+            if (size < 0 || size > KeyVaultLimits.MAX_ENTRIES) {
+                throw unreadable(null);
+            }
+            secrets = decodeVersion1(in, size);
             if (in.available() != 0) {
                 throw unreadable(null);
             }
@@ -156,29 +146,42 @@ final class SecretCodec {
         return secrets;
     }
 
-    private static Map<String, String> decodeLegacy(DataInputStream in, int size)
-            throws IOException {
-        Map<String, String> secrets = new LinkedHashMap<>();
-        for (int i = 0; i < size; i++) {
-            String key = in.readUTF();
-            if (KeyVaultValidation.utf8Length(key) > KeyVaultLimits.MAX_KEY_BYTES) {
-                throw unreadable(null);
-            }
-            if (in.readBoolean()) {
-                String value = in.readUTF();
-                if (KeyVaultValidation.utf8Length(value) > KeyVaultLimits.MAX_VALUE_BYTES) {
-                    throw unreadable(null);
-                }
-                secrets.put(key, value);
-            } else {
-                secrets.put(key, null);
-            }
+    /**
+     * AAD frame (version 2), all integers big-endian:
+     * <pre>
+     *   domain tag     10 bytes  "KVDB-AAD-2" (ASCII)
+     *   owner UUID     16 bytes
+     *   set UUID       16 bytes
+     *   name length    int
+     *   name bytes     UTF-8
+     *   key version    int
+     * </pre>
+     *
+     * <p>Every variable-length component is length-prefixed, so the frame is
+     * unambiguous. It binds the ciphertext to the owner, the set, the set name
+     * and the key version recorded on the row.
+     */
+    static byte[] aad(UUID ownerId, UUID setId, String name, int keyVersion) {
+        byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+        int size = AAD_DOMAIN_TAG.length + 16 + 16 + 4 + nameBytes.length + 4;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(size);
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.write(AAD_DOMAIN_TAG);
+            writeUuid(out, ownerId);
+            writeUuid(out, setId);
+            out.writeInt(nameBytes.length);
+            out.write(nameBytes);
+            out.writeInt(keyVersion);
+        } catch (IOException e) {
+            throw new KeyVaultDbException(KeyVaultErrorCode.INTERNAL,
+                    "Secret set AAD cannot be encoded", e);
         }
-        return secrets;
+        return bytes.toByteArray();
     }
 
-    static byte[] aad(UUID ownerId, UUID setId) {
-        return (ownerId + ":" + setId).getBytes(StandardCharsets.UTF_8);
+    private static void writeUuid(DataOutputStream out, UUID uuid) throws IOException {
+        out.writeLong(uuid.getMostSignificantBits());
+        out.writeLong(uuid.getLeastSignificantBits());
     }
 
     private static KeyVaultDbException unreadable(Throwable cause) {

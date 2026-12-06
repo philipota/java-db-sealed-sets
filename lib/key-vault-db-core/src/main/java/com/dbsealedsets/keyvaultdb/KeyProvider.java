@@ -38,7 +38,7 @@ public interface KeyProvider {
      * Non-secret, stable identity of the loaded key material for {@code version}.
      *
      * <p>The value is safe to log and compare with a key inventory: it must be
-     * derived from the key bytes (for example a truncated SHA-256) but must never
+     * derived from the key bytes (for example a SHA-256 digest) but must never
      * reveal the key itself. Providers that do not track key identity return an
      * empty value, which is also the result for an unknown version.
      */

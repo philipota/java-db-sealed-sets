@@ -9,7 +9,7 @@ Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus applicat
 ## What it provides
 
 - A CDI `KeyVaultDb` bean backed by `JpaKeyVaultDb` (JPA/Hibernate, `EntityManager`).
-- `FileKeyProvider` — loads the current (and optional previous) AES-256 master key from a file (32 raw bytes or base64 text decoding to 32 bytes), rejects identical current/previous key material and exposes a non-secret SHA-256 fingerprint per version.
+- `FileKeyProvider` — loads the current (and optional previous) AES-256 master key from a file (32 raw bytes or base64 text decoding to 32 bytes), rejects identical current/previous key material and exposes a non-secret full SHA-256 fingerprint per version.
 - `KeyVaultDbConfig` — maps the runtime `quarkus.key-vault-db.*` configuration (master keys, schema-management mode and migration lock/retry settings).
 - `KeyVaultDbBuildTimeConfig` — maps the build-time-fixed `quarkus.key-vault-db.table-prefix` and `.schema`.
 - Naming-strategy/schema integration — composes with the application's physical naming strategy and applies the configured table prefix and real schema identifier.
@@ -104,7 +104,9 @@ A physical naming strategy configured **only in `persistence.xml`** is not visib
 
 ### Key fingerprints
 
-`FileKeyProvider` logs one INFO line at startup with the current (and, when configured, previous) key version and a non-secret fingerprint: the first 16 hex characters of SHA-256 over the raw key bytes. The fingerprint can be compared with a key inventory; the key itself is never logged. `KeyProvider.fingerprint(version)` exposes the same value to application code and returns empty for an unknown version.
+`FileKeyProvider` logs one INFO line at startup with the current (and, when configured, previous) key version and a non-secret fingerprint: the full 64-character SHA-256 hex digest over the raw key bytes. The fingerprint can be compared with a key inventory; the key itself is never logged. `KeyProvider.fingerprint(version)` exposes the same value to application code and returns empty for an unknown version or for providers that do not track key identity.
+
+Each write and rotation stores the fingerprint of the key version used in the row's `key_fingerprint` column (nullable `varchar(64)`). On read and rotation, when a row has a non-null fingerprint and the provider exposes one for the stored version, the library compares them. A difference means the configured key material for that version is not the key that wrote the row; the operation fails with the typed `KEY_MISMATCH` code. The REST example maps `KEY_MISMATCH` to HTTP 500 `internal` without exposing details. A null stored fingerprint (an older row or a provider without fingerprints) skips the check and keeps the row readable.
 
 ## Usage
 

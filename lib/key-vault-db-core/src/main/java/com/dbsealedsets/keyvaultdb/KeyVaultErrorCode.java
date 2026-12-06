@@ -14,6 +14,9 @@ public enum KeyVaultErrorCode {
     /** The row was written with a key version that is no longer available. */
     KEY_VERSION_UNSUPPORTED,
 
+    /** The stored key fingerprint does not match the configured key for that version. */
+    KEY_MISMATCH,
+
     /** Stored ciphertext is corrupt or cannot be decrypted with the resolved key. */
     UNREADABLE,
 

@@ -30,11 +30,11 @@ This page is written for someone who has never seen the project. It explains wha
 
 An **owner** is a UUID. An owner can own **many secret sets**. Each set is one database row with its own UUID and a label (the label is *not* unique). A set contains a map of `key -> value` strings, for example `{"user": "svc_a", "password": "passA"}`.
 
-Values are encrypted **before** they are written to the database and decrypted **after** they are read. Encryption uses Google Tink with AES-256-GCM. The associated data (AAD) binds each ciphertext to one specific owner and one specific set (`ownerId:setId`), so moving a ciphertext row to another owner or set makes decryption fail.
+Values are encrypted **before** they are written to the database and decrypted **after** they are read. Encryption uses Google Tink with AES-256-GCM. The associated data (AAD) binds each ciphertext to the owning row identity: owner, set id, set name and key version. Moving a ciphertext row to another owner or set, renaming it, or changing its key version makes decryption fail. A per-row key fingerprint also rejects a key substituted under the same version.
 
 The reusable library is implemented with **JPA/Hibernate** (`EntityManager`, JPQL, `@Version`) and **Liquibase** migrations. The reference REST application is built with **Java 17** and **Quarkus 3.15.3**.
 
-Only the secret value map is encrypted. The owner id, set name, key version, timestamps and optimistic-lock version are stored as unencrypted metadata.
+Only the secret value map is encrypted. The owner id, set name and key version are stored as unencrypted metadata but are authenticated by the AAD; the key fingerprint is a non-secret key identity. Timestamps and the optimistic-lock version remain unauthenticated metadata.
 
 > In short: *one owner -> many sets; identity = set id; name = label only; secret values are never stored in clear, while the owner id and set name are unencrypted metadata.*
 
@@ -126,7 +126,7 @@ flowchart LR
     Q --> JPA["key-vault-db-jpa<br/>JpaKeyVaultDb + EntityManager + Liquibase"]
     JPA --> CORE["key-vault-db-core<br/>KeyVaultDb API + KeyProvider"]
     JPA --> DB[("Relational DB")]
-    CORE --> TINK["Tink AES-256-GCM<br/>AAD = ownerId:setId"]
+    CORE --> TINK["Tink AES-256-GCM<br/>AAD = owner/set/name/key version"]
 ```
 
 Key points:
