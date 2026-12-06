@@ -18,15 +18,21 @@ This page documents how to run tests for the library and the examples, and the d
 
 ## Verified test counts (this workspace)
 
-Counts come from Surefire reports in this workspace:
+Counts come from Surefire reports and are **per database**: the default H2 build
+runs each suite once, while `./scripts/test-all-dbs.sh` re-runs the same suites
+against every selected database.
 
 | Module | Tests | Notes |
 |---|---:|---|
-| `examples/key-vault-db-rest` | 139 | `@QuarkusTest` / REST Assured |
-| `lib/key-vault-db-core` | 6 | Unit tests (table name/validation) |
-| `lib/key-vault-db-jpa` | 7 | JPA + Liquibase against H2, with Hibernate `validate` |
-| `examples/key-vault-db-sample` | 14 | Quarkus consumer, H2 by default |
-| `examples/key-vault-db-sample-kotlin` | 14 | Kotlin Quarkus consumer, H2 by default |
+| `examples/key-vault-db-rest` | 141 / database | `@QuarkusTest` / REST Assured, all six databases |
+| `lib/key-vault-db-core` | 6 | Unit tests (table name/validation), database-independent |
+| `lib/key-vault-db-jpa` | 43 / database | JPA + Liquibase on each of h2, postgresql, mariadb, mysql, mssql, oracle |
+| `examples/key-vault-db-sample` | 15 / database | Quarkus consumer, all six databases |
+| `examples/key-vault-db-sample-kotlin` | 14 / database | Kotlin Quarkus consumer, h2/postgresql/mariadb |
+
+The library's JPA suite therefore runs 43 tests on each of the six supported
+databases (258 test executions per full matrix), and the REST suite runs 141 on
+each (846 test executions per full matrix).
 
 ## Prerequisites
 
@@ -43,7 +49,39 @@ Counts come from Surefire reports in this workspace:
 ./mvnw -f lib/pom.xml clean test
 ```
 
-This builds/tests the core + JPA + Quarkus extension modules. The JPA module applies the Liquibase changelog against H2 and validates the JPA mapping with Hibernate `validate`.
+This builds/tests the core + JPA + Quarkus extension modules. Without extra
+properties the JPA suite uses a unique in-memory H2 database per test, applies
+the Liquibase changelog, and validates the JPA mapping with Hibernate
+`validate`.
+
+To run the same 43 JPA tests against another database, point `TestDatabase` at
+it:
+
+```bash
+./mvnw -f lib/pom.xml test \
+  -Dkvdb.test.db-kind=postgresql \
+  -Dkvdb.test.jdbc.url=jdbc:postgresql://localhost:5432/secrets \
+  -Dkvdb.test.username=secrets \
+  -Dkvdb.test.password=secrets
+```
+
+Every test uses a random table prefix and drops its table plus its derived
+changelog/lock tables afterwards, so tests are isolated even when they share one
+server database. The supported `kvdb.test.db-kind` values are the same six
+Quarkus kinds: `h2`, `postgresql`, `mariadb`, `mysql`, `mssql`, `oracle`.
+
+The easiest way to run the full matrix is the database script:
+
+```bash
+SUITE=lib  DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh
+SUITE=both DBS="h2 postgres" ./scripts/test-all-dbs.sh   # library then REST
+```
+
+`SUITE=rest` (the default) runs only the REST suite, `SUITE=lib` runs only the
+library JPA suite, and `SUITE=both` runs the library and then the REST suite
+against the same prepared database. The script reuses one container per
+database. For H2 it passes the shared in-memory JDBC URL; when that property is
+absent, the JPA module keeps the per-test H2 default.
 
 ## REST example tests
 
@@ -65,23 +103,37 @@ Install the library first when testing samples standalone:
 
 ## Database matrix
 
-The library and the REST example each ship one declarative Liquibase changelog and support all six `db-kind` values.
+The library, the Java sample and the REST example each ship one declarative
+Liquibase changelog and support all six `db-kind` values. Their test suites are
+run against every one of those databases.
 
 | db-kind | Typical local image | Licence / note | Automated coverage |
 |---|---|---|---|
-| `h2` | in-memory | EPL/MPL (H2) | CI every run (REST + sample); local script |
-| `postgresql` | `postgres:16` | PostgreSQL licence (permissive) | CI every run (REST + sample); local script |
-| `mariadb` | `mariadb:11` | GPLv2 (server image) | CI every run (REST + sample); local script |
-| `mysql` | `mysql:8.4` | GPL (server image) | CI every run (REST + sample); local script |
-| `mssql` | `mcr.microsoft.com/mssql/server:2022-latest` | Microsoft EULA (Developer image) | CI extended job (REST + sample); local script |
-| `oracle` | `gvenzl/oracle-free:23-slim-faststart` | Oracle Free Use terms | CI extended job (REST + sample); local script |
+| `h2` | in-memory | EPL/MPL (H2) | CI every run (library + REST + sample); local script |
+| `postgresql` | `postgres:16` | PostgreSQL licence (permissive) | CI every run (library + REST + sample); local script |
+| `mariadb` | `mariadb:11` | GPLv2 (server image) | CI every run (library + REST + sample); local script |
+| `mysql` | `mysql:8.4` | GPL (server image) | CI every run (library + REST + sample); local script |
+| `mssql` | `mcr.microsoft.com/mssql/server:2022-latest` | Microsoft EULA (Developer image) | CI extended job (library + REST + sample); local script |
+| `oracle` | `gvenzl/oracle-free:23-slim-faststart` | Oracle Free Use terms | CI extended job (library + REST + sample); local script |
 
 Notes:
 
-- All six db-kinds can be exercised locally with `DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh`, which runs the REST suite against each selected database. A Docker/Podman runtime is required.
-- Both modules support all six db-kinds with one declarative changelog each: `classpath:db/keyvaultdb/changelog.yaml` (library, `keyvaultdb_changelog`) and `classpath:db/changelog.yaml` (REST example, `DATABASECHANGELOG`). No per-dialect migration sets exist.
-- The Kotlin sample still ships test-scope drivers for `h2`, `postgresql` and `mariadb` only.
-- The CI split for the REST suite is: `db-tests` runs h2/postgresql/mariadb/mysql on every push/PR, and `db-tests-extended` runs mssql/oracle on every push/PR. The sample/library jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover the sample suite on the same databases.
+- All six db-kinds can be exercised locally with
+  `SUITE=both DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh`,
+  which runs the library and REST suites against each selected database
+  (`SUITE=lib` or `SUITE=rest` selects one). A Docker/Podman runtime is required
+  for non-H2 databases.
+- All modules support all six db-kinds with one declarative changelog each:
+  `classpath:db/keyvaultdb/changelog.yaml` (library, `keyvaultdb_changelog`) and
+  `classpath:db/changelog.yaml` (REST example, `DATABASECHANGELOG`). No
+  per-dialect migration sets exist.
+- The Kotlin sample still ships test-scope drivers for `h2`, `postgresql` and
+  `mariadb` only.
+- The CI split for the REST suite is: `db-tests` runs h2/postgresql/mariadb/mysql
+  on every push/PR, and `db-tests-extended` runs mssql/oracle on every push/PR.
+  The same two jobs run the library JPA suite (`SUITE=lib`) after the REST step,
+  and the sample jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover
+  the Java sample suite on the same databases.
 
 ## Running with a specific datasource
 

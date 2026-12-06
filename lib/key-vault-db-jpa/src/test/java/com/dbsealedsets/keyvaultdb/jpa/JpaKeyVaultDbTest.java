@@ -9,7 +9,6 @@ import com.dbsealedsets.keyvaultdb.KeyVaultTableName;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.google.crypto.tink.Aead;
 import com.google.crypto.tink.subtle.AesGcmJce;
-import org.h2.jdbcx.JdbcDataSource;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.stat.Statistics;
@@ -21,6 +20,7 @@ import org.junit.jupiter.api.function.Executable;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityTransaction;
+import javax.sql.DataSource;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -53,19 +53,21 @@ class JpaKeyVaultDbTest {
         }
     }
 
-    private JdbcDataSource dataSource;
+    private TestDatabase database;
+    private DataSource dataSource;
+    private KeyVaultTableName tableName;
     private EntityManagerFactory entityManagerFactory;
     private MutableKeyProvider keyProvider;
 
     @BeforeEach
     void setUp() {
-        String url = "jdbc:h2:mem:jpa-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
-        this.dataSource = new JdbcDataSource();
-        dataSource.setURL(url);
-        dataSource.setUser("sa");
+        this.database = new TestDatabase();
+        this.dataSource = database.dataSource();
+        this.tableName = new KeyVaultTableName(
+                database.uniquePrefix() + "_", "", database.dbKind());
+        database.applyNamingConfiguration();
 
-        KeyVaultTableName tableName = new KeyVaultTableName("kv_", "", "h2");
-        KeyVaultSchemaMigrator.migrate(dataSource, "h2", tableName,
+        KeyVaultSchemaMigrator.migrate(dataSource, database.dbKind(), tableName,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
 
         Configuration configuration = new Configuration();
@@ -86,6 +88,10 @@ class JpaKeyVaultDbTest {
     void tearDown() {
         if (entityManagerFactory != null) {
             entityManagerFactory.close();
+        }
+        if (database != null && dataSource != null && tableName != null) {
+            database.cleanup(dataSource, tableName);
+            database.restoreNamingConfiguration();
         }
     }
 
@@ -446,7 +452,7 @@ class JpaKeyVaultDbTest {
     private int storedKeyVersion(UUID setId) {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "select key_version from kv_secret_sets where id = ?")) {
+                     "select key_version from " + tableName.tableName() + " where id = ?")) {
             statement.setString(1, setId.toString());
             try (ResultSet result = statement.executeQuery()) {
                 assertTrue(result.next(), "missing row " + setId);
@@ -460,7 +466,7 @@ class JpaKeyVaultDbTest {
     private String storedKeyFingerprint(UUID setId) {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "select key_fingerprint from kv_secret_sets where id = ?")) {
+                     "select key_fingerprint from " + tableName.tableName() + " where id = ?")) {
             statement.setString(1, setId.toString());
             try (ResultSet result = statement.executeQuery()) {
                 assertTrue(result.next(), "missing row " + setId);
@@ -472,17 +478,17 @@ class JpaKeyVaultDbTest {
     }
 
     private void updateOwner(UUID setId, UUID ownerId) {
-        execute("update kv_secret_sets set owner_id = ? where id = ?",
+        execute("update " + tableName.tableName() + " set owner_id = ? where id = ?",
                 ownerId.toString(), setId.toString());
     }
 
     private void updateName(UUID setId, String name) {
-        execute("update kv_secret_sets set name = ? where id = ?",
+        execute("update " + tableName.tableName() + " set name = ? where id = ?",
                 name, setId.toString());
     }
 
     private void updateCreatedAt(UUID setId, long epochMicros) {
-        execute("update kv_secret_sets set created_at = ? where id = ?",
+        execute("update " + tableName.tableName() + " set created_at = ? where id = ?",
                 epochMicros, setId.toString());
     }
 

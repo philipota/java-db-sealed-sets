@@ -188,20 +188,20 @@ The key file must contain exactly 32 raw bytes, or base64 text that decodes to 3
 
 | db-kind | Library schema | REST example schema | Automated test coverage |
 |---|---|---|---|
-| `h2` | yes | yes | CI every run (REST + sample) |
-| `postgresql` | yes | yes | CI every run (REST + sample) |
-| `mariadb` | yes | yes | CI every run (REST + sample) |
-| `mysql` | yes | yes | CI every run (REST + sample) |
-| `mssql` | yes | yes | CI extended job (REST + sample) |
-| `oracle` | yes | yes | CI extended job (REST + sample) |
+| `h2` | yes | yes | CI every run (library + REST + sample) |
+| `postgresql` | yes | yes | CI every run (library + REST + sample) |
+| `mariadb` | yes | yes | CI every run (library + REST + sample) |
+| `mysql` | yes | yes | CI every run (library + REST + sample) |
+| `mssql` | yes | yes | CI extended job (library + REST + sample) |
+| `oracle` | yes | yes | CI extended job (library + REST + sample) |
 
-Both modules support all six db-kinds. The local script runs the REST suite against every selected database:
+Both modules support all six db-kinds. The local script runs the library and REST suites against every selected database:
 
 ```bash
-DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh
+SUITE=both DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh
 ```
 
-This needs a Docker/Podman runtime. CI coverage for the REST suite is split across two jobs: `db-tests` runs `h2`, `postgresql`, `mariadb` and `mysql` on every push/PR; `db-tests-extended` runs `mssql` and `oracle` on every push/PR. The sample/library jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover the sample suite on the same databases.
+This needs a Docker/Podman runtime. CI coverage for the REST and library suites is split across two jobs: `db-tests` runs `h2`, `postgresql`, `mariadb` and `mysql` on every push/PR; `db-tests-extended` runs `mssql` and `oracle` on every push/PR. The sample jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover the Java sample suite on the same databases.
 
 Notes:
 - Every table, column, index and constraint name the project creates is at most 30 characters, so the schema is portable across all supported databases (30 is the tightest historical limit, older Oracle).
@@ -213,15 +213,15 @@ Notes:
 
 ## Testing
 
-Verified in this workspace (Surefire reports):
+Verified in this workspace (Surefire reports, per database where applicable):
 
 | Module | Tests |
 |---|---:|
-| `examples/key-vault-db-rest` | 139 |
+| `examples/key-vault-db-rest` | 141 / database |
 | `lib/key-vault-db-core` | 6 |
-| `lib/key-vault-db-jpa` | 7 |
-| `examples/key-vault-db-sample` | 14 |
-| `examples/key-vault-db-sample-kotlin` | 14 |
+| `lib/key-vault-db-jpa` | 43 / database |
+| `examples/key-vault-db-sample` | 15 / database |
+| `examples/key-vault-db-sample-kotlin` | 14 / database |
 
 Commands:
 

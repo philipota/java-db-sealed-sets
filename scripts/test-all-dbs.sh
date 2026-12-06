@@ -9,9 +9,19 @@
 #   DBS="h2 postgres" ./scripts/test-all-dbs.sh   # subset
 #   DBS="mssql" ./scripts/test-all-dbs.sh          # only MSSQL (starts its own container)
 #   DBS="oracle" ./scripts/test-all-dbs.sh         # only Oracle (starts its own container)
+#   SUITE=rest ./scripts/test-all-dbs.sh          # REST example suite (default)
+#   SUITE=lib ./scripts/test-all-dbs.sh           # library JPA suite (all six databases)
+#   SUITE=both ./scripts/test-all-dbs.sh          # library then REST, same database
 #   KEEP_CONTAINERS=1 ./scripts/test-all-dbs.sh   # leave DB containers running
 #   CI=true DBS=postgres MVN_CMD=mvn ./scripts/test-all-dbs.sh
 #   CONTAINER_CMD=podman-host ./scripts/test-all-dbs.sh   # Flatpak/wrapper runtime
+#
+# SUITE=lib runs the library's own JPA tests against the selected database
+# with -Dkvdb.test.db-kind/jdbc.url/username/password. For h2 the shared
+# in-memory URL from prepare_h2 is passed, so all tests use one H2 database and
+# isolate themselves with unique table prefixes. Running the JPA module directly
+# without kvdb.test.jdbc-url keeps the default: one unique in-memory H2 database
+# per test.
 #
 # Dev-friendly fixed-port scripts (leave containers running for fast iterations):
 #   ./scripts/dev-start-postgres.sh   # postgres:16 on 127.0.0.1:55432 (kvdb-dev-postgres)
@@ -26,13 +36,23 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${ROOT}/examples/key-vault-db-rest"
+REST_MODULE="${ROOT}/examples/key-vault-db-rest"
+LIB_TEST_MODULE="${ROOT}/lib/key-vault-db-jpa"
 
 MVN_CMD=${MVN_CMD:-${ROOT}/mvnw}
 DBS=${DBS:-h2 postgres mariadb}
+SUITE=${SUITE:-rest}
 CI=${CI:-false}
 KEEP_CONTAINERS=${KEEP_CONTAINERS:-0}
 CONTAINER_CMD=${CONTAINER_CMD:-}
+
+case "${SUITE}" in
+    rest|lib|both) ;;
+    *)
+        printf "ERROR: unsupported SUITE='%s'. Use rest, lib or both.\n" "${SUITE}" >&2
+        exit 1
+        ;;
+esac
 
 # Test-only credentials, deliberately non-secret.
 DB_USER=secrets
@@ -160,28 +180,43 @@ stop_container() {
     "${CONTAINER_CMD}" rm -f "${container}" >/dev/null 2>&1 || true
 }
 
+module_dir_for_suite() {
+    case "$1" in
+        lib) printf '%s' "${LIB_TEST_MODULE}" ;;
+        rest) printf '%s' "${REST_MODULE}" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Stage reports outside target/ because the next `mvn clean` deletes target/.
 stage_reports() {
-    local db="$1"
-    if [[ -d target/surefire-reports ]]; then
-        rm -rf "${REPORT_STAGE:?}/${db}"
-        cp -R target/surefire-reports "${REPORT_STAGE}/${db}"
-        rm -rf "target/surefire-reports-${db}"
-        cp -R target/surefire-reports "target/surefire-reports-${db}"
-        log "Reports saved to target/surefire-reports-${db}"
+    local db="$1" suite="$2"
+    local module_dir
+    module_dir="$(module_dir_for_suite "${suite}")" || return 0
+    if [[ -d "${module_dir}/target/surefire-reports" ]]; then
+        rm -rf "${REPORT_STAGE:?}/${db}/${suite}"
+        mkdir -p "${REPORT_STAGE}/${db}"
+        cp -R "${module_dir}/target/surefire-reports" "${REPORT_STAGE}/${db}/${suite}"
+        rm -rf "${module_dir}/target/surefire-reports-${db}"
+        cp -R "${module_dir}/target/surefire-reports" "${module_dir}/target/surefire-reports-${db}"
+        log "Reports saved to ${module_dir#"${ROOT}/"}/target/surefire-reports-${db} (${suite})"
     else
-        err "No surefire reports produced for ${db} (target/surefire-reports is missing)."
+        err "No ${suite} surefire reports produced for ${db} (${module_dir#"${ROOT}/"}/target/surefire-reports is missing)."
     fi
 }
 
 # Restore every staged report directory after the last `mvn clean`.
 publish_reports() {
-    local db
+    local db suite module_dir
     for db in "${DB_ORDER[@]}"; do
-        if [[ -d "${REPORT_STAGE}/${db}" ]]; then
-            rm -rf "target/surefire-reports-${db}"
-            cp -R "${REPORT_STAGE}/${db}" "target/surefire-reports-${db}"
-        fi
+        for suite in lib rest; do
+            if [[ -d "${REPORT_STAGE}/${db}/${suite}" ]]; then
+                module_dir="$(module_dir_for_suite "${suite}")" || continue
+                rm -rf "${module_dir}/target/surefire-reports-${db}"
+                cp -R "${REPORT_STAGE}/${db}/${suite}" \
+                    "${module_dir}/target/surefire-reports-${db}"
+            fi
+        done
     done
 }
 
@@ -450,6 +485,51 @@ record_result() {
     DB_ORDER+=("${db}")
 }
 
+run_lib_suite() {
+    local -a mvn
+    read -r -a mvn <<< "${MVN_CMD}"
+    log ""
+    log "Suite: lib (library JPA tests)"
+    printf 'Command    :'
+    printf ' %q' "${mvn[@]}" -B -f "${ROOT}/lib/pom.xml" test \
+        -Dkvdb.test.db-kind="${DB_KIND}" \
+        -Dkvdb.test.jdbc.url="${JDBC_URL}" \
+        -Dkvdb.test.username="${DB_USER}" \
+        -Dkvdb.test.password="${DB_PASS}"
+    printf '\n'
+    "${mvn[@]}" -B -f "${ROOT}/lib/pom.xml" test \
+        -Dkvdb.test.db-kind="${DB_KIND}" \
+        -Dkvdb.test.jdbc.url="${JDBC_URL}" \
+        -Dkvdb.test.username="${DB_USER}" \
+        -Dkvdb.test.password="${DB_PASS}"
+}
+
+run_rest_suite() {
+    local -a mvn
+    read -r -a mvn <<< "${MVN_CMD}"
+    log ""
+    log "Suite: rest (REST example)"
+    printf 'Command    :'
+    printf ' %q' "${mvn[@]}" -B clean test \
+        -Dquarkus.datasource.devservices.enabled=false \
+        -Dquarkus.datasource.db-kind="${DB_KIND}" \
+        -Dquarkus.datasource.jdbc.url="${JDBC_URL}" \
+        -Dquarkus.datasource.username="${DB_USER}" \
+        -Dquarkus.datasource.password="${DB_PASS}" \
+        -Dquarkus.hibernate-orm.database.generation=none
+    printf '\n'
+    (
+        cd "${REST_MODULE}" &&
+        "${mvn[@]}" -B clean test \
+            -Dquarkus.datasource.devservices.enabled=false \
+            -Dquarkus.datasource.db-kind="${DB_KIND}" \
+            -Dquarkus.datasource.jdbc.url="${JDBC_URL}" \
+            -Dquarkus.datasource.username="${DB_USER}" \
+            -Dquarkus.datasource.password="${DB_PASS}" \
+            -Dquarkus.hibernate-orm.database.generation=none
+    )
+}
+
 run_db() {
     local db="$1"
     local status=0
@@ -513,30 +593,32 @@ run_db() {
     log "JDBC URL   : ${JDBC_URL}"
     log "Username   : ${DB_USER}"
     log "Password   : ${DB_PASS} (test-only credentials)"
-    printf 'Command    :'
-    printf ' %q' "${mvn[@]}" -B clean test \
-        -Dquarkus.datasource.devservices.enabled=false \
-        -Dquarkus.datasource.db-kind="${DB_KIND}" \
-        -Dquarkus.datasource.jdbc.url="${JDBC_URL}" \
-        -Dquarkus.datasource.username="${DB_USER}" \
-        -Dquarkus.datasource.password="${DB_PASS}" \
-        -Dquarkus.hibernate-orm.database.generation=none
-    printf '\n'
+    log "Suite      : ${SUITE}"
 
-    if "${mvn[@]}" -B clean test \
-        -Dquarkus.datasource.devservices.enabled=false \
-        -Dquarkus.datasource.db-kind="${DB_KIND}" \
-        -Dquarkus.datasource.jdbc.url="${JDBC_URL}" \
-        -Dquarkus.datasource.username="${DB_USER}" \
-        -Dquarkus.datasource.password="${DB_PASS}" \
-        -Dquarkus.hibernate-orm.database.generation=none; then
-        status=0
-    else
-        status=$?
-    fi
-
-    # The next `clean` would delete target/, so copy the reports out first.
-    stage_reports "${db}"
+    case "${SUITE}" in
+        lib)
+            if ! run_lib_suite; then
+                status=1
+            fi
+            stage_reports "${db}" lib
+            ;;
+        rest)
+            if ! run_rest_suite; then
+                status=1
+            fi
+            stage_reports "${db}" rest
+            ;;
+        both)
+            if ! run_lib_suite; then
+                status=1
+            fi
+            stage_reports "${db}" lib
+            if ! run_rest_suite; then
+                status=1
+            fi
+            stage_reports "${db}" rest
+            ;;
+    esac
 
     stop_container "${CONTAINER_NAME}"
 
@@ -544,7 +626,7 @@ run_db() {
         log "Result for ${db}: PASS"
         record_result "${db}" "PASS"
     else
-        err "Result for ${db}: FAIL (Maven exit code ${status})"
+        err "Result for ${db}: FAIL"
         record_result "${db}" "FAIL"
     fi
     return 0
@@ -557,6 +639,7 @@ run_db() {
 log "Repository : ${ROOT}"
 log "Maven      : ${MVN_CMD}"
 log "Databases  : ${DBS}"
+log "Suite      : ${SUITE}"
 log "CI         : ${CI}"
 
 for db in ${DBS}; do

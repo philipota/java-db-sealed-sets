@@ -5,7 +5,6 @@ import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultTableName;
 import com.google.crypto.tink.Aead;
 import com.google.crypto.tink.subtle.AesGcmJce;
-import org.h2.jdbcx.JdbcDataSource;
 import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityTransaction;
+import javax.sql.DataSource;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Concurrency tests across two independent {@link EntityManagerFactory}
- * instances that share one H2 database.
+ * instances that share one database.
  *
  * <p>The library is normally used through CDI, where its {@code @Transactional}
  * annotations drive the transaction. Here there is no container, so every
@@ -64,8 +64,10 @@ class JpaKeyVaultDbConcurrencyTest {
         }
     }
 
-    private JdbcDataSource dataSource1;
-    private JdbcDataSource dataSource2;
+    private TestDatabase database;
+    private DataSource dataSource1;
+    private DataSource dataSource2;
+    private KeyVaultTableName tableName;
     private EntityManagerFactory factory1;
     private EntityManagerFactory factory2;
     private EntityManagerFactory[] factories;
@@ -73,13 +75,15 @@ class JpaKeyVaultDbConcurrencyTest {
 
     @BeforeEach
     void setUp() {
-        String url = "jdbc:h2:mem:conc-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
-        this.dataSource1 = dataSource(url);
-        this.dataSource2 = dataSource(url);
+        this.database = new TestDatabase();
+        this.dataSource1 = database.dataSource();
+        this.dataSource2 = database.dataSource();
+        this.tableName = new KeyVaultTableName(
+                database.uniquePrefix() + "_", "", database.dbKind());
+        database.applyNamingConfiguration();
 
         // The changelog is applied exactly once, through the first datasource.
-        KeyVaultTableName tableName = new KeyVaultTableName("kv_", "", "h2");
-        KeyVaultSchemaMigrator.migrate(dataSource1, "h2", tableName,
+        KeyVaultSchemaMigrator.migrate(dataSource1, database.dbKind(), tableName,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
 
         this.factory1 = entityManagerFactory(dataSource1);
@@ -95,6 +99,10 @@ class JpaKeyVaultDbConcurrencyTest {
         }
         if (factory2 != null) {
             factory2.close();
+        }
+        if (database != null && dataSource1 != null && tableName != null) {
+            database.cleanup(dataSource1, tableName);
+            database.restoreNamingConfiguration();
         }
     }
 
@@ -237,14 +245,7 @@ class JpaKeyVaultDbConcurrencyTest {
         }
     }
 
-    private static JdbcDataSource dataSource(String url) {
-        JdbcDataSource dataSource = new JdbcDataSource();
-        dataSource.setURL(url);
-        dataSource.setUser("sa");
-        return dataSource;
-    }
-
-    private static EntityManagerFactory entityManagerFactory(JdbcDataSource dataSource) {
+    private static EntityManagerFactory entityManagerFactory(DataSource dataSource) {
         Configuration configuration = new Configuration();
         configuration.addAnnotatedClass(SecretSetEntity.class);
         configuration.getProperties().put("hibernate.connection.datasource", dataSource);
@@ -258,7 +259,7 @@ class JpaKeyVaultDbConcurrencyTest {
     private int storedKeyVersion(UUID setId) {
         try (Connection connection = dataSource1.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "select key_version from kv_secret_sets where id = ?")) {
+                     "select key_version from " + tableName.tableName() + " where id = ?")) {
             statement.setString(1, setId.toString());
             try (ResultSet result = statement.executeQuery()) {
                 assertTrue(result.next(), "missing row " + setId);

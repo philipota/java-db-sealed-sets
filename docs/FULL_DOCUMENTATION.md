@@ -399,8 +399,8 @@ Every table, column, index and constraint name the project creates is at most 30
 
 ### Validation status
 
-- Local: `DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh` runs the REST suite on all six (Docker/Podman required).
-- CI coverage for the REST suite (`db-tests`/`db-tests-extended`): `db-tests` runs `h2`/`postgresql`/`mariadb`/`mysql` on every push/PR; `db-tests-extended` runs `mssql`/`oracle` on every push/PR. The sample/library jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover the sample suite on the same databases.
+- Local: `SUITE=both DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh` runs the library and REST suites on all six (Docker/Podman required).
+- CI coverage for the REST and library suites (`db-tests`/`db-tests-extended`): `db-tests` runs `h2`/`postgresql`/`mariadb`/`mysql` on every push/PR; `db-tests-extended` runs `mssql`/`oracle` on every push/PR. Both jobs run the library JPA suite after the REST suite. The sample jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover the Java sample suite on the same databases.
 - The REST example declares `h2`/`postgresql`/`mariadb` drivers at runtime and `mysql`/`mssql`/`oracle` at test scope; the application changelog itself covers all six db-kinds.
 - Java contains no SQL statements: `OwnerProvisioner`/`OwnerInserter` use JPA and `RateLimitService`/`RateLimitCounterStore` use JPQL.
 
@@ -412,15 +412,15 @@ For existing databases created before the current Liquibase changelog layout, a 
 
 ## 12. Testing
 
-### Current workspace counts (Surefire)
+### Current workspace counts (Surefire, per database where applicable)
 
 | Module | Tests |
 |---|---:|
-| `examples/key-vault-db-rest` | 139 |
+| `examples/key-vault-db-rest` | 141 / database |
 | `lib/key-vault-db-core` | 6 |
-| `lib/key-vault-db-jpa` | 7 |
-| `examples/key-vault-db-sample` | 14 |
-| `examples/key-vault-db-sample-kotlin` | 14 |
+| `lib/key-vault-db-jpa` | 43 / database |
+| `examples/key-vault-db-sample` | 15 / database |
+| `examples/key-vault-db-sample-kotlin` | 14 / database |
 
 ### Commands
 

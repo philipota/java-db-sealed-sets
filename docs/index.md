@@ -115,20 +115,23 @@ and support all six db-kinds: `h2`, `mariadb`, `mssql`, `mysql`, `oracle`,
 `postgresql`. No per-dialect migration sets exist.
 
 All six can be exercised locally with
-`DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh`,
-which runs the REST suite on each database. CI's `db-tests` job runs
+`SUITE=both DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh`,
+which runs the library and REST suites on each database. CI's `db-tests` job runs
 h2/postgresql/mariadb/mysql on every push/PR, and `db-tests-extended` runs
-mssql/oracle on every push/PR.
+mssql/oracle on every push/PR; both jobs run the library suite after the REST
+suite.
 
 ## Tests (workspace)
 
+Counts are per database where the suite is database-backed.
+
 | Module | Tests |
 |---|---:|
-| `examples/key-vault-db-rest` | 139 |
+| `examples/key-vault-db-rest` | 141 / database |
 | `lib/key-vault-db-core` | 6 |
-| `lib/key-vault-db-jpa` | 7 |
-| `examples/key-vault-db-sample` | 14 |
-| `examples/key-vault-db-sample-kotlin` | 14 |
+| `lib/key-vault-db-jpa` | 43 / database |
+| `examples/key-vault-db-sample` | 15 / database |
+| `examples/key-vault-db-sample-kotlin` | 14 / database |
 
 ## Documentation
 

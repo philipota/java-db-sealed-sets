@@ -3,12 +3,12 @@ package com.dbsealedsets.keyvaultdb.jpa;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
 import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
 import com.dbsealedsets.keyvaultdb.KeyVaultTableName;
-import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.sql.Connection;
-import java.sql.Statement;
-import java.util.UUID;
+import javax.sql.DataSource;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,55 +16,53 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class KeyVaultSchemaMigratorTest {
 
-    private static JdbcDataSource emptyDatabase() {
-        JdbcDataSource dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:schema-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
-        dataSource.setUser("sa");
-        return dataSource;
+    private final TestDatabase database = new TestDatabase();
+    private final DataSource dataSource = database.dataSource();
+    private final List<KeyVaultTableName> tables = new ArrayList<>();
+
+    @AfterEach
+    void cleanUp() {
+        for (KeyVaultTableName table : tables) {
+            database.cleanup(dataSource, table);
+        }
     }
 
     @Test
     void validateFailsOnEmptySchemaAndSucceedsAfterMigrate() {
-        JdbcDataSource dataSource = emptyDatabase();
-        KeyVaultTableName table = new KeyVaultTableName("kv_", "", "h2");
+        KeyVaultTableName table = table("");
 
         KeyVaultDbException missing = assertThrows(KeyVaultDbException.class,
-                () -> KeyVaultSchemaMigrator.validate(dataSource, "h2", table,
+                () -> KeyVaultSchemaMigrator.validate(dataSource, database.dbKind(), table,
                         KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
         assertEquals(KeyVaultErrorCode.SCHEMA, missing.code());
         assertEquals(KeyVaultSchemaMigrator.SCHEMA_NOT_MIGRATED_MESSAGE, missing.getMessage());
 
-        KeyVaultSchemaMigrator.migrate(dataSource, "h2", table,
+        KeyVaultSchemaMigrator.migrate(dataSource, database.dbKind(), table,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
 
-        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.validate(dataSource, "h2", table,
+        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.validate(dataSource, database.dbKind(), table,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
     }
 
     @Test
     void schemaPreflightRejectsMissingSchema() {
-        JdbcDataSource dataSource = emptyDatabase();
-        KeyVaultTableName table = new KeyVaultTableName("kv_", "missing_schema", "h2");
+        String missingSchema = "absent_" + database.uniquePrefix();
+        KeyVaultTableName table = table(missingSchema);
 
         KeyVaultDbException missing = assertThrows(KeyVaultDbException.class,
-                () -> KeyVaultSchemaMigrator.migrate(dataSource, "h2", table,
+                () -> KeyVaultSchemaMigrator.migrate(dataSource, database.dbKind(), table,
                         KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
         assertEquals(KeyVaultErrorCode.SCHEMA, missing.code());
-        assertEquals("configured schema does not exist: missing_schema", missing.getMessage());
+        assertEquals("configured schema does not exist: " + missingSchema, missing.getMessage());
     }
 
     @Test
-    void migratesIntoAnExistingSchema() throws Exception {
-        JdbcDataSource dataSource = emptyDatabase();
-        try (Connection connection = dataSource.getConnection();
-             Statement statement = connection.createStatement()) {
-            statement.execute("CREATE SCHEMA demo");
-        }
-        KeyVaultTableName table = new KeyVaultTableName("kv_", "demo", "h2");
+    void migratesIntoAnExistingSchema() {
+        KeyVaultTableName table = table(database.currentSchema(dataSource));
 
-        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.migrate(dataSource, "h2", table,
+        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.migrate(dataSource, database.dbKind(), table,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
-        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.validate(dataSource, "h2", table,
+        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.validate(dataSource, database.dbKind(), table,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
     }
 
@@ -81,5 +79,12 @@ class KeyVaultSchemaMigratorTest {
         assertEquals(SchemaManagement.VALIDATE, SchemaManagement.parse("VALIDATE"));
         assertEquals(SchemaManagement.MIGRATE, SchemaManagement.parse(" Migrate "));
         assertEquals(SchemaManagement.VALIDATE, SchemaManagement.parse(null));
+    }
+
+    private KeyVaultTableName table(String schema) {
+        KeyVaultTableName table = new KeyVaultTableName(
+                database.uniquePrefix() + "_", schema, database.dbKind());
+        tables.add(table);
+        return table;
     }
 }
