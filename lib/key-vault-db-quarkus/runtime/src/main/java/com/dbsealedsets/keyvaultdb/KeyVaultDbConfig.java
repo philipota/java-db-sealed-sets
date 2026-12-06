@@ -38,6 +38,13 @@ public interface KeyVaultDbConfig {
     @WithDefault("validate")
     String schemaManagement();
 
+    /** Name of an optional named Quarkus datasource used only for schema
+     *  management. When absent, the default datasource is used. The named
+     *  datasource must point at the same physical database as the runtime
+     *  datasource and use the same database engine. */
+    @WithName("migration-datasource")
+    Optional<String> migrationDatasource();
+
     /** How long to wait for the Liquibase changelog lock, in seconds. */
     @WithName("migration-lock-wait-seconds")
     @WithDefault("30")

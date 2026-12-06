@@ -16,6 +16,7 @@ import liquibase.resource.ClassLoaderResourceAccessor;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Locale;
 import java.util.Map;
@@ -146,6 +147,10 @@ public final class KeyVaultSchemaMigrator {
                         liquibase.update(new Contexts(), new LabelExpression());
                         return null;
                     }));
+        } catch (KeyVaultDbException e) {
+            // Preflight failures are already classified (e.g. SCHEMA) and must
+            // not be retried or downgraded to a generic Liquibase failure.
+            throw e;
         } catch (LiquibaseException e) {
             throw e;
         } catch (SQLException e) {
@@ -170,6 +175,7 @@ public final class KeyVaultSchemaMigrator {
         Connection connection = dataSource.getConnection();
         Liquibase liquibase = null;
         try {
+            requireConfiguredSchema(connection, table);
             JdbcConnection jdbcConnection = new JdbcConnection(connection);
             Database database = DatabaseFactory.getInstance()
                     .findCorrectDatabaseImplementation(jdbcConnection);
@@ -197,6 +203,31 @@ public final class KeyVaultSchemaMigrator {
                 // Nothing more we can do while unwinding.
             }
         }
+    }
+
+    /**
+     * Fails before Liquibase touches the database when the configured schema
+     * does not exist. The library never creates schemas: that stays a
+     * deployment/DBA responsibility. Schema names are compared without regard
+     * to case because unquoted identifiers are folded (upper-case on H2 and
+     * Oracle, lower-case on the other supported databases).
+     */
+    private static void requireConfiguredSchema(Connection connection, KeyVaultTableName table)
+            throws SQLException {
+        String schema = table.schema();
+        if (schema.isEmpty()) {
+            return;
+        }
+        try (ResultSet result = connection.getMetaData().getSchemas()) {
+            while (result.next()) {
+                String candidate = result.getString("TABLE_SCHEM");
+                if (candidate != null && candidate.equalsIgnoreCase(schema)) {
+                    return;
+                }
+            }
+        }
+        throw new KeyVaultDbException(KeyVaultErrorCode.SCHEMA,
+                "configured schema does not exist: " + schema);
     }
 
     private static boolean sleepBeforeRetry() {

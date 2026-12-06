@@ -4,7 +4,7 @@ Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus applicat
 
 **JVM-only status.** The extension is supported and tested on the JVM only. Native image is neither supported nor tested: no native build or native test is part of CI.
 
-**Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaRecorder` (at runtime init, using the runtime datasource). The recorder runs **before Hibernate ORM initialises its persistence units**, so a fresh database can be migrated and then validated with `quarkus.hibernate-orm.database.generation=validate`. The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate migration datasource/credentials is not implemented yet ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
+**Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaRecorder` (at runtime init, using the runtime datasource). The recorder runs **before Hibernate ORM initialises its persistence units**, so a fresh database can be migrated and then validated with `quarkus.hibernate-orm.database.generation=validate`. The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate least-privilege migration datasource can be selected with `quarkus.key-vault-db.migration-datasource=<name>`; it must point at the same physical database and use the same database engine as the runtime datasource. When a schema is configured, `validate` and `migrate` preflight it and fail with a typed `SCHEMA` error if it does not exist; the library never creates schemas. Real-database lock/stale-lock coverage remains open ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
 
 ## What it provides
 
@@ -14,7 +14,7 @@ Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus applicat
 - `KeyVaultDbBuildTimeConfig` — maps the build-time-fixed `quarkus.key-vault-db.table-prefix` and `.schema`.
 - Naming-strategy/schema integration — composes with the application's physical naming strategy and applies the configured table prefix and real schema identifier.
 - A Quarkus build step (`KeyVaultDbProcessor`) that registers the runtime beans for Arc/Jandex.
-- `KeyVaultSchemaRecorder` — a `@Recorder` invoked at `RUNTIME_INIT` that resolves the default `AgroalDataSource` and applies or validates the changelog before Hibernate ORM starts.
+- `KeyVaultSchemaRecorder` — a `@Recorder` invoked at `RUNTIME_INIT` that resolves the default (or the configured named migration) `AgroalDataSource` and applies or validates the changelog before Hibernate ORM starts.
 
 The runtime depends on `quarkus-arc`, `quarkus-agroal`, `quarkus-hibernate-orm`, the JPA module (Liquibase) and the core module (Tink). **The JDBC driver is the consuming application's responsibility** (for example `quarkus-jdbc-postgresql`).
 
@@ -49,6 +49,14 @@ quarkus.datasource.jdbc.url=jdbc:postgresql://localhost:5432/mydb
 quarkus.datasource.username=...
 quarkus.datasource.password=...
 
+# Optional: a least-privilege DDL datasource used only for schema management.
+# It must point at the same physical database and engine as the datasource above.
+quarkus.datasource.migration.db-kind=postgresql
+quarkus.datasource.migration.jdbc.url=jdbc:postgresql://localhost:5432/mydb
+quarkus.datasource.migration.username=...
+quarkus.datasource.migration.password=...
+quarkus.key-vault-db.migration-datasource=migration
+
 quarkus.key-vault-db.master-key-path=/secrets/master-key.bin
 quarkus.key-vault-db.previous-key-path=/secrets/master-key-v1.bin
 quarkus.key-vault-db.current-version=1
@@ -73,6 +81,7 @@ quarkus.key-vault-db.migration-attempts=3
 | `quarkus.key-vault-db.table-prefix` | no | `kv_` | Prefix of the physical table. Must match `^[A-Za-z_][A-Za-z0-9_]*$`. **Fixed at build time**; changing it requires a rebuild. |
 | `quarkus.key-vault-db.schema` | no | empty | Optional SQL schema (must already exist). Must match `^[A-Za-z_][A-Za-z0-9_]*$` when set. **Fixed at build time**; changing it requires a rebuild. |
 | `quarkus.key-vault-db.schema-management` | no | `validate` | `none`, `validate` or `migrate`. Any other value fails startup with `VALIDATION`. |
+| `quarkus.key-vault-db.migration-datasource` | no | empty | Name of an optional named Quarkus datasource used only for schema management (`validate`/`migrate`). Absent means the default datasource. The named datasource must point at the same physical database and use the same database engine as the runtime datasource; the runtime datasource's `db-kind` is used for table naming. |
 | `quarkus.key-vault-db.migration-lock-wait-seconds` | no | `30` | How long `migrate` waits for the Liquibase changelog lock. Liquibase stores this in whole minutes, so the value is rounded up (30 s waits one minute). |
 | `quarkus.key-vault-db.migration-attempts` | no | `3` | Maximum attempts for a transient Liquibase failure, with a 1 s backoff between attempts. The final failure is a `TRANSIENT` error. |
 
@@ -99,7 +108,15 @@ A physical naming strategy configured **only in `persistence.xml`** is not visib
 - `validate` (default) — opens the changelog, lists unrun change sets and fails startup with a `SCHEMA` error when any remain. It does not apply the key-vault change sets, though Liquibase may create its bookkeeping changelog/lock tables.
 - `migrate` — applies the changelog with Liquibase. Transient Liquibase failures are retried up to `migration-attempts` with a short backoff; the final failure is `TRANSIENT`.
 
-**DDL privileges.** Only `migrate` needs DDL rights on the runtime datasource, because migration still uses that connection. With `none` or `validate`, the runtime database user does not need DDL privileges. The extension does not yet support a separate migration datasource or credentials.
+**Schema preflight.** When `quarkus.key-vault-db.schema` is non-empty, both `validate` and `migrate` first check that the schema exists on the connection (`DatabaseMetaData.getSchemas()`, compared case-insensitively because unquoted identifiers fold to upper case on H2/Oracle and lower case elsewhere). A missing schema fails startup with a typed `SCHEMA` error: `configured schema does not exist: <schema>`. The library never creates the schema; create it out of band with the deployment's DDL role.
+
+**DDL privileges and the least-privilege pattern.** Only `migrate` applies DDL. By default it uses the runtime datasource, so the runtime user needs DDL rights in that mode. Configure a separate named datasource for migration to keep the application user DDL-free:
+
+1. Create a dedicated database role that owns (or has `CREATE`/`ALTER` on) the key-vault schema.
+2. Map it to a named Quarkus datasource, for example `quarkus.datasource.migration.*`.
+3. Set `quarkus.key-vault-db.migration-datasource=migration`.
+
+The recorder resolves that datasource with the `io.quarkus.agroal.DataSource` qualifier and uses it only for Liquibase; Hibernate and all reads/writes continue to use the runtime datasource. A missing named bean fails startup with `VALIDATION` and `migration datasource not found: <name>`. The named datasource must target the **same physical database and engine** as the runtime datasource: the library derives the physical table and `db-kind` from the runtime datasource, and Hibernate validates the table through the runtime one. Pointing the two datasources at different databases (or different engines) leaves the runtime database unmigrated and is not supported.
 
 **Startup ordering.** Schema management now runs before Hibernate ORM initialises, so `quarkus.hibernate-orm.database.generation=validate` works against a fresh database.
 
@@ -109,7 +126,7 @@ A physical naming strategy configured **only in `persistence.xml`** is not visib
 - Liquibase: `LiquibaseProcessor.startLiquibase` uses the same annotations and build item.
 - Hibernate ORM 3.15.3: `HibernateOrmProcessor.startPersistenceUnits` declares `List<JdbcDataSourceSchemaReadyBuildItem>` and starts the persistence units.
 
-The examples use `schema-management=migrate` together with `generation=validate`; they would fail at startup with a missing-table validation error if the ordering regressed. The recorder logs exactly one line with the mode and physical table (`Key Vault DB schema management=migrate table=kv_secret_sets`); it never logs key material or SQL. Failures surface as `KeyVaultDbException`: `SCHEMA` for an out-of-date schema in `validate` mode, `TRANSIENT` when migration or datasource resolution fails.
+The examples use `schema-management=migrate` together with `generation=validate`; they would fail at startup with a missing-table validation error if the ordering regressed. The recorder logs exactly one line with the mode, physical table and datasource (`Key Vault DB schema management=migrate table=kv_secret_sets datasource=default`, or `datasource=migration` for the named datasource); it never logs key material or SQL. Failures surface as `KeyVaultDbException`: `SCHEMA` for an out-of-date or missing configured schema, `VALIDATION` when the named migration datasource bean is missing, and `TRANSIENT` when default datasource resolution or migration fails.
 
 ### Key fingerprints
 
@@ -139,7 +156,7 @@ db.deleteSet(ownerId, setId);
 
 - Liquibase manages the library schema with the **`keyvaultdb_changelog`** table for the default `kv_secret_sets` table; custom prefixes/schemas get a derived per-table changelog table. The changelog is applied only in `migrate` mode and checked in `validate` mode.
 - Changelog: `classpath:db/keyvaultdb/changelog.yaml`; the library ships one declarative changelog applied to six db-kinds (`h2`, `mariadb`, `mssql`, `mysql`, `oracle`, `postgresql`).
-- The configured schema is **not** created by the library, even with `migrate`; create it beforehand if you set one. `table-prefix`/`schema` are fixed at build time, so the migrator and Hibernate always target the same physical `[schema.]<prefix>secret_sets` table.
+- The configured schema is **not** created by the library, even with `migrate`; create it beforehand if you set one. A schema preflight verifies it exists before any Liquibase work and fails with `SCHEMA` otherwise. `table-prefix`/`schema` are fixed at build time, so the migrator and Hibernate always target the same physical `[schema.]<prefix>secret_sets` table.
 - UUIDs are stored as `VARCHAR(36)`. The entity uses an optimistic `@Version` column.
 
 ## Notes

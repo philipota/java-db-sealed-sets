@@ -6,6 +6,8 @@ import com.dbsealedsets.keyvaultdb.KeyVaultTableName;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -35,6 +37,33 @@ class KeyVaultSchemaMigratorTest {
         KeyVaultSchemaMigrator.migrate(dataSource, "h2", table,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
 
+        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.validate(dataSource, "h2", table,
+                KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
+    }
+
+    @Test
+    void schemaPreflightRejectsMissingSchema() {
+        JdbcDataSource dataSource = emptyDatabase();
+        KeyVaultTableName table = new KeyVaultTableName("kv_", "missing_schema", "h2");
+
+        KeyVaultDbException missing = assertThrows(KeyVaultDbException.class,
+                () -> KeyVaultSchemaMigrator.migrate(dataSource, "h2", table,
+                        KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
+        assertEquals(KeyVaultErrorCode.SCHEMA, missing.code());
+        assertEquals("configured schema does not exist: missing_schema", missing.getMessage());
+    }
+
+    @Test
+    void migratesIntoAnExistingSchema() throws Exception {
+        JdbcDataSource dataSource = emptyDatabase();
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE SCHEMA demo");
+        }
+        KeyVaultTableName table = new KeyVaultTableName("kv_", "demo", "h2");
+
+        assertDoesNotThrow(() -> KeyVaultSchemaMigrator.migrate(dataSource, "h2", table,
+                KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
         assertDoesNotThrow(() -> KeyVaultSchemaMigrator.validate(dataSource, "h2", table,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE));
     }

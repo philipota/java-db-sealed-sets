@@ -44,13 +44,14 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 2. Safe and optional schema bootstrap (High)
 
-**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. Still missing: a separate migration datasource/credentials, explicit schema pre-existence/preflight handling, and real-database lock/stale-lock tests.
+**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. A least-privilege migration datasource is supported through `quarkus.key-vault-db.migration-datasource`: the recorder resolves that named Agroal datasource with the `io.quarkus.agroal.DataSource` qualifier, uses it only for Liquibase, and fails with `VALIDATION` when the bean is missing; it must point at the same physical database and engine as the runtime datasource. Both `validate` and `migrate` preflight a non-empty configured schema via `DatabaseMetaData.getSchemas()` and fail with `SCHEMA` when it does not exist; the library never creates schemas. Still missing: real-database lock/stale-lock coverage.
 
 **Work.**
 
 - Add `quarkus.key-vault-db.schema-management=none|validate|migrate` with an explicit documented default (proposal: `migrate` for backward compatibility; `validate` recommended for production).
-- Allow a separate migration datasource/credentials so the runtime user does not need DDL rights.
+- ~~Allow a separate migration datasource/credentials so the runtime user does not need DDL rights.~~ Done: `quarkus.key-vault-db.migration-datasource` selects a named datasource for Liquibase, resolved with the `io.quarkus.agroal.DataSource` qualifier; it must target the same database/engine as the runtime datasource.
 - ~~Run migration before Hibernate initializes the entity manager factory, or document and test the guaranteed order.~~ Done: a `RUNTIME_INIT` recorder produces `JdbcDataSourceSchemaReadyBuildItem`, which Hibernate ORM consumes before starting persistence units; the examples test `generation=validate` on a fresh database.
+- ~~Preflight the configured schema and fail with a typed error instead of auto-creating it.~~ Done: `validate`/`migrate` check `DatabaseMetaData.getSchemas()` and raise `SCHEMA` with `configured schema does not exist: <schema>`.
 - Configure and document Liquibase lock timeout/stale-lock recovery.
 - Document required DDL privileges and the failure modes for each mode.
 
@@ -59,8 +60,9 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 - `none` performs no DDL and does not acquire a Liquibase lock.
 - `validate` fails fast with a typed error when the schema is missing or out of date.
 - `migrate` still works with the runtime datasource, and with a separate migration datasource when configured.
+- A non-empty configured schema is verified to exist before any Liquibase work, and a missing schema is not auto-created. *Covered by the JPA migrator tests on H2.*
 - Startup ordering is covered by a test (migration before ORM validation). *Covered by the sample, Kotlin sample and REST example suites, which run `schema-management=migrate` with `quarkus.hibernate-orm.database.generation=validate`.*
-- A deliberately held/stale changelog lock is handled predictably and documented.
+- A deliberately held/stale changelog lock is handled predictably and documented. *Still open: real-database lock/stale-lock coverage is the remaining item.*
 
 ## 3. Naming, configuration and schema correctness (High)
 

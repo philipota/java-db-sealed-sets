@@ -158,6 +158,11 @@ class FileKeyProviderTest {
         }
 
         @Override
+        public Optional<String> migrationDatasource() {
+            return Optional.empty();
+        }
+
+        @Override
         public int migrationLockWaitSeconds() {
             return 30;
         }
