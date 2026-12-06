@@ -7,7 +7,7 @@
   <parent>
     <groupId>com.dbsealedsets</groupId>
     <artifactId>keyvaultdb-lib-parent</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
@@ -60,6 +60,34 @@
 
   <build>
     <plugins>
+      <!-- Separation guarantee: the JPA module must never drag Quarkus or
+           Agroal in, not even transitively. Only the Quarkus extension modules
+           may depend on them. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>${enforcer-plugin.version}</version>
+        <executions>
+          <execution>
+            <id>ban-quarkus-and-agroal</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <excludes>
+                    <exclude>io.quarkus:*</exclude>
+                    <exclude>io.agroal:*</exclude>
+                  </excludes>
+                  <message>keyvaultdb-jpa must stay Quarkus-free: move the Quarkus/Agroal dependency to the extension modules.</message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>

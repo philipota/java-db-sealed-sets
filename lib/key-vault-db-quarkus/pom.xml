@@ -7,13 +7,13 @@
   <parent>
     <groupId>com.dbsealedsets</groupId>
     <artifactId>keyvaultdb-lib-parent</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
   <groupId>com.dbsealedsets</groupId>
   <artifactId>keyvaultdb-parent</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <packaging>pom</packaging>
   <name>Key Vault DB - Library - Parent</name>
   <description>Reusable Quarkus extension storing encrypted secret sets in a relational database.</description>

@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.dbsealedsets</groupId>
   <artifactId>java-db-sealed-sets-parent</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <packaging>pom</packaging>
   <name>java-db-sealed-sets</name>
   <properties>

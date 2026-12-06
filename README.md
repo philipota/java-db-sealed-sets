@@ -59,12 +59,18 @@ pom.xml                   # Aggregator
 
 Maven coordinates (main artifacts):
 
-| Artifact | Purpose |
-|---|---|
-| `com.dbsealedsets:keyvaultdb-core` | Pure Java API (no Quarkus/JPA). |
-| `com.dbsealedsets:keyvaultdb-jpa` | JPA/Hibernate implementation. |
-| `com.dbsealedsets:keyvaultdb` | Quarkus runtime extension (depends on core + jpa). |
-| `com.dbsealedsets:keyvaultdb-deployment` | Quarkus deployment module. |
+| Artifact | Contents | Consumer |
+|---|---|---|
+| `com.dbsealedsets:keyvaultdb-core` | Pure Java API, key provider and validation. **Tink only.** | Any JVM application. |
+| `com.dbsealedsets:keyvaultdb-jpa` | JPA/Hibernate entity, naming strategy and Liquibase changelog. **No Quarkus.** | Plain Java/JPA applications, on top of `core`. |
+| `com.dbsealedsets:keyvaultdb` | Quarkus runtime extension (CDI beans, config, key loading, schema bootstrap). | Quarkus applications. |
+| `com.dbsealedsets:keyvaultdb-deployment` | Quarkus build steps (pulled automatically by `keyvaultdb`). | Quarkus applications, transitively. |
+
+Choose **core (and optionally jpa)** for a plain-Java consumer; it never pulls
+Quarkus. Choose the **`keyvaultdb` Quarkus extension** for a Quarkus consumer;
+do not add `keyvaultdb-deployment` by hand. The core and jpa POMs enforce this
+separation with a `bannedDependencies` rule for `io.quarkus:*` and
+`io.agroal:*` (transitive included).
 
 ## Prerequisites
 

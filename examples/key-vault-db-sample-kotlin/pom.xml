@@ -8,7 +8,7 @@
        library installed from lib/key-vault-db and pins everything it needs itself. -->
   <groupId>com.dbsealedsets</groupId>
   <artifactId>key-vault-db-sample-kotlin</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <name>Key Vault DB - Kotlin sample application</name>
   <description>Small Quarkus Kotlin application exercising KeyVaultDb with H2, PostgreSQL and MariaDB.</description>
 
@@ -50,7 +50,7 @@
     <dependency>
       <groupId>com.dbsealedsets</groupId>
       <artifactId>keyvaultdb</artifactId>
-      <version>1.0.0-SNAPSHOT</version>
+      <version>1.0.0</version>
     </dependency>
     <dependency>
       <groupId>io.quarkus</groupId>
