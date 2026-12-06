@@ -353,9 +353,11 @@ Errors use a JSON payload `{"error": ..., "message": ..., "requestId": ...}`. Th
 | 401 | `unauthorized` |
 | 403 | `forbidden` |
 | 404 | `not_found` |
+| 409 | `conflict` |
 | 409 | `key_version_unsupported` |
 | 429 | `rate_limited` |
 | 500 | `internal` |
+| 503 | `unavailable` |
 
 See OpenAPI/Swagger for schemas.
 
@@ -366,8 +368,8 @@ See OpenAPI/Swagger for schemas.
 Rotation re-encrypts stored sets from the previous key version to the current key version.
 
 - `needsRotation` means rows still use an older key version.
-- The REST example exposes rotation endpoints per owner and globally (admin). It implements rotation by reading each set and calling `KeyVaultDb.updateSet`; lock, decrypt, re-encrypt and `key_version` update are not one library-level transaction.
-- The reusable library does **not** yet expose `rotateSet`/`rotateOwnerSets`. Atomic, concurrency-safe library rotation is [roadmap item 1](LIBRARY_ROADMAP.md#1-atomic-concurrency-safe-rotation-blocker).
+- The REST example exposes rotation endpoints per owner and globally (admin). It lists set metadata, skips sets already on the current version and calls `KeyVaultDb.rotateSet(ownerId, setId)` for each stale set; the library performs the row lock, decrypt, re-encrypt and `key_version` update in one transaction.
+- The reusable library exposes `rotateSet`, `rotateOwnerSets` and `countSetsNeedingRotation`. Atomic rotation is implemented; real multi-instance concurrency coverage is [roadmap item 1](LIBRARY_ROADMAP.md#1-atomic-concurrency-safe-rotation-blocker) `in progress`.
 - Keep the previous master key configured until rotation is complete; an older ciphertext can still be read (and replayed) while that key is configured.
 
 ---

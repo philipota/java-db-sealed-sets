@@ -2,6 +2,7 @@ package com.dbsealedsets.secrets;
 
 import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -67,7 +68,7 @@ public class SecretSetService {
             try {
                 out = db.readSet(owner, id);
             } catch (KeyVaultDbException e) {
-                throw new NoSuchElementException("set not found: " + id);
+                throw translate(e, id);
             }
             audit.record("READ_SET", owner, owner, id, null, true, null);
             return out;
@@ -81,7 +82,7 @@ public class SecretSetService {
             try {
                 m = db.readSet(owner, id);
             } catch (KeyVaultDbException e) {
-                throw new NoSuchElementException("set not found: " + id);
+                throw translate(e, id);
             }
             boolean present = m.containsKey(key);
             audit.record("READ_ENTRY", owner, owner, id, key, present, null);
@@ -137,7 +138,7 @@ public class SecretSetService {
             try {
                 db.updateSet(owner, id, secrets);
             } catch (KeyVaultDbException e) {
-                throw new NoSuchElementException("set not found: " + id);
+                throw translate(e, id);
             }
             audit.record("UPDATE_SET", owner, owner, id, null, true, null);
             return findInfo(owner, id, null);
@@ -153,7 +154,7 @@ public class SecretSetService {
                 db.updateEntry(owner, id, key, value);
                 m = db.readSet(owner, id);
             } catch (KeyVaultDbException e) {
-                throw new NoSuchElementException("set not found: " + id);
+                throw translate(e, id);
             }
             validateSecrets(m);
             audit.record("UPDATE_ENTRY", owner, owner, id, key, true, null);
@@ -168,7 +169,7 @@ public class SecretSetService {
             try {
                 m = db.readSet(owner, id);
             } catch (KeyVaultDbException e) {
-                throw new NoSuchElementException("set not found: " + id);
+                throw translate(e, id);
             }
             boolean existed = m.containsKey(key);
             if (existed) {
@@ -184,7 +185,7 @@ public class SecretSetService {
             try {
                 db.deleteSet(owner, id);
             } catch (KeyVaultDbException e) {
-                throw new NoSuchElementException("set not found: " + id);
+                throw translate(e, id);
             }
             audit.record("DELETE_SET", owner, owner, id, null, true, null);
         });
@@ -200,6 +201,15 @@ public class SecretSetService {
     }
 
     // --- helpers ---
+
+    /** Keeps the REST contract stable while letting the mapper map typed library codes. */
+    private static RuntimeException translate(KeyVaultDbException e, UUID setId) {
+        return switch (e.code()) {
+            case NOT_FOUND_OR_DENIED -> new NoSuchElementException("set not found: " + setId);
+            case VALIDATION -> new jakarta.ws.rs.BadRequestException("Invalid request");
+            default -> e;
+        };
+    }
 
     private List<SecretSetInfo> filterAndSort(UUID owner, String name, Sort sort) {
         List<SecretSetInfo> out = new ArrayList<>();

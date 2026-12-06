@@ -8,24 +8,24 @@ This roadmap covers the **reusable library** only: `lib/key-vault-db-core`, `lib
 
 The `examples/*` modules are POC skeletons used to demonstrate integration. They are **out of scope** here; their missing auth/ops/scale features are intentional non-goals documented in [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md).
 
-No roadmap item is fully complete yet. Where an item already has partial coverage, the section says so; the status stays `planned` until the acceptance criteria below are met.
+No roadmap item is fully complete yet. Items with a landed partial implementation are marked `in progress`; they only become `done` once the acceptance criteria below are met.
 
 ## Summary
 
 | Item | Severity | Status | What it changes |
 |---|---|---|---|
-| 1. Atomic, concurrency-safe rotation | Blocker | planned | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
+| 1. Atomic, concurrency-safe rotation | Blocker | in progress | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
 | 2. Safe and optional schema bootstrap | High | planned | `schema-management=none\|validate\|migrate`, separate migration credentials, correct startup ordering, lock handling and DDL documentation. |
 | 3. Naming, configuration and schema correctness | High | planned | Compose instead of replacing the application's naming strategy; make prefix/schema consistent and treat schema as a real schema. |
-| 4. Input limits and error taxonomy | High | planned | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
-| 5. Bounded listing and metadata queries | High | planned | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
+| 4. Input limits and error taxonomy | High | in progress | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
+| 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
 | 6. Key identity and lifecycle | High | planned | A key id/fingerprint bound to the version, rejection of identical current/previous keys, and `FileKeyProvider` tests. |
 | 7. Shippable artifact | High/Medium | planned | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
 | 8. Production test suite | High | planned | The failure-mode tests that gate a production release. |
 
 ## 1. Atomic, concurrency-safe rotation (Blocker)
 
-**Current state.** The library has no rotation API. The REST example's `KeyRotationService` reads a set and calls `updateSet` per set, so lock, decrypt, re-encrypt and `key_version` update are not one library-level transaction.
+**Current state (in progress).** The library exposes `rotateSet(ownerId, setId)`, `rotateOwnerSets(ownerId)` and `countSetsNeedingRotation(ownerId)`; each set is row-locked, decrypted with its stored version and re-encrypted with the current key in one transaction, and the REST example now calls `rotateSet` per set. Still missing: real multi-instance concurrency tests on H2 and a real database, and the documented `CONFLICT`/retry contract for competing writers.
 
 **Work.**
 
@@ -82,7 +82,7 @@ No roadmap item is fully complete yet. Where an item already has partial coverag
 
 ## 4. Input limits and error taxonomy (High)
 
-**Current state.** The library performs only `Objects.requireNonNull` checks on required arguments (not on every value), has no documented maxima, and reports domain failures through a single `KeyVaultDbException` with a message string. Persistence and optimistic-lock failures are not given stable codes.
+**Current state (in progress).** `KeyVaultLimits` documents and enforces name/key/value/entry/encoded-payload/page bounds with `VALIDATION` before encryption or a database round trip, and `KeyVaultDbException.code()` exposes typed codes; persistence and optimistic-lock failures are wrapped as `TRANSIENT`/`CONFLICT`. Still missing: per-code contract tests and real-database coverage of those mappings.
 
 **Work.**
 
@@ -100,7 +100,7 @@ No roadmap item is fully complete yet. Where an item already has partial coverag
 
 ## 5. Bounded listing and metadata queries (High)
 
-**Current state.** `listSets(ownerId)` returns every set for an owner. The only index is on `owner_id`. The REST example filters, sorts and pages in memory.
+**Current state (in progress).** `listSets(ownerId, offset, limit)` returns a bounded metadata projection without loading `encrypted_blob`, `countSets`/`countSetsNeedingRotation` count in SQL and the Liquibase changelog adds an `(owner_id, created_at)` index. The unbounded `listSets(UUID)` overload still exists and the REST example still filters, sorts and pages in memory. Still missing: query-plan and page-boundary tests on real databases, and bounding or removing the legacy overload.
 
 **Work.**
 

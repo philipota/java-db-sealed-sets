@@ -209,11 +209,43 @@ public class AuthErrorTest {
     @Test
     void keyVersionUnsupportedMapsToConflict() {
         String requestId = "req-key-version-5";
-        Response response = mapperWithRequestId(requestId).toResponse(new com.dbsealedsets.keyvaultdb.KeyVaultDbException("Stored key version is no longer supported"));
+        Response response = mapperWithRequestId(requestId).toResponse(new com.dbsealedsets.keyvaultdb.KeyVaultDbException(
+                com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.KEY_VERSION_UNSUPPORTED,
+                "Stored key version is no longer supported"));
         assertEquals(409, response.getStatus());
         ApiError body = (ApiError) response.getEntity();
         assertEquals("key_version_unsupported", body.error());
+        assertEquals("Key version is not supported", body.message());
         assertEquals(requestId, body.requestId());
+    }
+
+    @Test
+    void typedLibraryCodesMapToStableResponses() {
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.NOT_FOUND_OR_DENIED,
+                404, "not_found", "Resource not found");
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.VALIDATION,
+                400, "validation", "Invalid request");
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.CONFLICT,
+                409, "conflict", "Conflict");
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.TRANSIENT,
+                503, "unavailable", "Service temporarily unavailable");
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.UNREADABLE,
+                500, "internal", "Internal server error");
+        assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode.INTERNAL,
+                500, "internal", "Internal server error");
+    }
+
+    private static void assertVaultMapping(com.dbsealedsets.keyvaultdb.KeyVaultErrorCode code,
+                                           int status, String error, String message) {
+        String requestId = "req-vault-" + code.name().toLowerCase(java.util.Locale.ROOT);
+        Response response = mapperWithRequestId(requestId).toResponse(
+                new com.dbsealedsets.keyvaultdb.KeyVaultDbException(code, "SECRET_DETAIL_MUST_NOT_LEAK"));
+        assertEquals(status, response.getStatus());
+        ApiError body = (ApiError) response.getEntity();
+        assertEquals(error, body.error());
+        assertEquals(message, body.message());
+        assertEquals(requestId, body.requestId());
+        assertFalse(body.message().contains("SECRET_DETAIL_MUST_NOT_LEAK"));
     }
 
     private static GlobalExceptionMapper mapperWithRequestId(String requestId) {

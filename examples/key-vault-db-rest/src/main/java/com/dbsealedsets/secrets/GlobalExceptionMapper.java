@@ -1,5 +1,7 @@
 package com.dbsealedsets.secrets;
 
+import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
 import io.quarkus.security.AuthenticationFailedException;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.ValidationException;
@@ -31,9 +33,18 @@ public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
         String requestId = RequestIdFilter.current(requestContext);
         int status;
         String error;
-        if (isKeyVersionUnsupported(exception)) {
-            status = Response.Status.CONFLICT.getStatusCode();
-            error = "key_version_unsupported";
+        KeyVaultDbException vaultFailure = keyVaultFailure(exception);
+        if (vaultFailure != null) {
+            ErrorMapping mapping = switch (vaultFailure.code()) {
+                case NOT_FOUND_OR_DENIED -> new ErrorMapping(404, "not_found");
+                case VALIDATION -> new ErrorMapping(400, "validation");
+                case CONFLICT -> new ErrorMapping(409, "conflict");
+                case KEY_VERSION_UNSUPPORTED -> new ErrorMapping(409, "key_version_unsupported");
+                case TRANSIENT -> new ErrorMapping(503, "unavailable");
+                case UNREADABLE, INTERNAL -> new ErrorMapping(500, "internal");
+            };
+            status = mapping.status();
+            error = mapping.error();
         } else if (isAuthenticationFailure(exception)) {
             // Proactive JWT validation may surface a Quarkus/ SmallRye auth exception before AuthFilter.
             status = Response.Status.UNAUTHORIZED.getStatusCode();
@@ -93,17 +104,17 @@ public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
         return false;
     }
 
-    /** Unwrap causes so wrapped rotation failures still get the stable 409 code. */
-    private static boolean isKeyVersionUnsupported(Throwable exception) {
+    /** Unwrap causes so wrapped library failures map by their typed code, never by message. */
+    private static KeyVaultDbException keyVaultFailure(Throwable exception) {
         for (Throwable t = exception; t != null; t = t.getCause()) {
-            if (t instanceof com.dbsealedsets.keyvaultdb.KeyVaultDbException kve
-                    && kve.getMessage() != null
-                    && kve.getMessage().contains("no longer supported")) {
-                return true;
+            if (t instanceof KeyVaultDbException kve) {
+                return kve;
             }
         }
-        return false;
+        return null;
     }
+
+    private record ErrorMapping(int status, String error) {}
 
     private static String errorForStatus(int status) {
         return switch (status) {
@@ -112,6 +123,7 @@ public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
             case 403 -> "forbidden";
             case 404 -> "not_found";
             case 409 -> "conflict";
+            case 503 -> "unavailable";
             default -> "internal";
         };
     }
@@ -125,6 +137,7 @@ public class GlobalExceptionMapper implements ExceptionMapper<Throwable> {
             case "not_found" -> "Resource not found";
             case "conflict" -> "Conflict";
             case "key_version_unsupported" -> "Key version is not supported";
+            case "unavailable" -> "Service temporarily unavailable";
             default -> "Internal server error";
         };
     }

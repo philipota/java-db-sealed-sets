@@ -3,6 +3,7 @@ package com.dbsealedsets.secrets;
 import com.dbsealedsets.keyvaultdb.KeyProvider;
 import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,7 +12,6 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
-import com.google.crypto.tink.Aead;
 import java.util.*;
 import java.util.UUID;
 
@@ -34,19 +34,14 @@ public class KeyRotationService {
     public int getCurrentVersion() { return keyProvider.currentVersion(); }
     public int currentVersion() { return keyProvider.currentVersion(); }
 
-    public Aead keyFor(int v) {
-        return keyProvider.keyFor(v);
-    }
-
     private static void addFailedId(List<UUID> failedIds, UUID id) {
         if (failedIds.size() < MAX_FAILED_IDS) failedIds.add(id);
     }
 
     public RotationStatus rotationStatus(UUID owner) {
-        List<SecretSetInfo> sets = db.listSets(owner);
-        long total = sets.size();
-        long upToDate = sets.stream().filter(s -> s.keyVersion() == currentVersion()).count();
-        return new RotationStatus(currentVersion(), total, upToDate, total - upToDate);
+        long total = db.countSets(owner);
+        long needsRotation = db.countSetsNeedingRotation(owner);
+        return new RotationStatus(currentVersion(), total, total - needsRotation, needsRotation);
     }
 
     /**
@@ -94,17 +89,20 @@ public class KeyRotationService {
                 continue;
             }
             try {
-                Map<String, String> plaintext = db.readSet(owner, setId);
-                Aead oldKey = keyFor(oldVersion);
-                if (oldVersion != currentVersion() && oldKey == null) {
-                    throw new KeyVaultDbException("Stored key version is no longer supported");
+                if (db.rotateSet(owner, setId) == 1) {
+                    audit.record("ROTATE_SET", owner, setId, true,
+                            "v" + oldVersion + "->v" + currentVersion());
+                    rotated++;
+                    metrics.rotation(true);
+                } else {
+                    skipped++;
                 }
-                db.updateSet(owner, setId, plaintext);
-                audit.record("ROTATE_SET", owner, setId, true,
-                        "v" + oldVersion + "->v" + currentVersion());
-                rotated++;
-                metrics.rotation(true);
-            } catch (Exception e) {
+            } catch (KeyVaultDbException e) {
+                if (e.code() == KeyVaultErrorCode.NOT_FOUND_OR_DENIED) {
+                    // Deleted between listing and rotation: nothing left to rotate.
+                    skipped++;
+                    continue;
+                }
                 failed++;
                 metrics.rotation(false);
                 addFailedId(failedIds, setId);

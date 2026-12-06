@@ -1,13 +1,27 @@
 package com.dbsealedsets.secrets;
+import com.dbsealedsets.keyvaultdb.KeyProvider;
+import com.dbsealedsets.keyvaultdb.SecretSetInfo;
+import com.dbsealedsets.keyvaultdb.jpa.SecretSetEntity;
+import com.google.crypto.tink.Aead;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Base64;
+import java.util.Map;
 import java.util.UUID;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
 @QuarkusTest
 public class KeyRotationTest {
     @Inject SecretSetService svc;
+    @Inject KeyRotationService rotation;
+    @Inject KeyProvider tink;
+    @Inject EntityManager em;
     @Test void statusCounts() throws Exception {
         UUID owner = UUID.randomUUID();
         String token = TestJwtUtil.tokenFor(owner);
@@ -31,5 +45,54 @@ public class KeyRotationTest {
             .body("rotated", equalTo(0))
             .body("skipped", equalTo(1));
         svc.deleteAllSets(owner);
+    }
+
+    /** Only stale sets rotate, and re-running the sweep rotates nothing. */
+    @Test void rotatesOnlyStaleSetsAndThenIsIdempotent() throws Exception {
+        UUID owner = UUID.randomUUID();
+        SecretSetInfo stale = svc.createSet(owner, "stale", Map.of("k", "from-old-key"));
+        svc.createSet(owner, "current", Map.of("k", "on-current-key"));
+        makeStale(stale.id(), owner);
+
+        KeyRotationService.RotationResult first = rotation.rotateOwnerSets(owner);
+        assertEquals(1, first.rotated());
+        assertEquals(1, first.skipped());
+        assertEquals(0, first.failed());
+        assertTrue(first.failedIds().isEmpty());
+        assertEquals(tink.currentVersion(), readKeyVersion(stale.id()));
+        assertEquals("from-old-key", svc.readSetById(owner, stale.id()).get("k"));
+
+        KeyRotationService.RotationResult second = rotation.rotateOwnerSets(owner);
+        assertEquals(0, second.rotated());
+        assertEquals(2, second.skipped());
+        assertEquals(0, second.failed());
+
+        svc.deleteAllSets(owner);
+    }
+
+    /** Re-encrypts a freshly created row with the previous key and tags it with that version. */
+    private void makeStale(UUID id, UUID owner) {
+        int previousVersion = tink.currentVersion() - 1;
+        Aead current = tink.current();
+        Aead previous = tink.keyFor(previousVersion);
+        assertNotNull(previous, "the previous key must be available");
+        QuarkusTransaction.requiringNew().run(() -> {
+            try {
+                SecretSetEntity entity = em.find(SecretSetEntity.class, id);
+                byte[] aad = (owner + ":" + id).getBytes(StandardCharsets.UTF_8);
+                byte[] plain = current.decrypt(Base64.getDecoder().decode(entity.getEncryptedBlob()), aad);
+                entity.setEncryptedBlob(Base64.getEncoder().encodeToString(previous.encrypt(plain, aad)));
+                entity.setKeyVersion(previousVersion);
+            } catch (GeneralSecurityException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private int readKeyVersion(UUID id) {
+        return QuarkusTransaction.requiringNew().call(() -> {
+            SecretSetEntity entity = em.find(SecretSetEntity.class, id);
+            return entity == null ? -1 : entity.getKeyVersion();
+        });
     }
 }
