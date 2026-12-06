@@ -2,6 +2,7 @@ package com.dbsealedsets.keyvaultdb.it;
 
 import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultLimits;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.dbsealedsets.keyvaultdb.UuidV7;
 import io.agroal.api.AgroalDataSource;
@@ -73,7 +74,7 @@ class KeyVaultDbTest {
 
         assertEquals(7, setId.version(), "set ids must be UUIDv7");
         assertEquals(secrets, db.readSet(owner, setId));
-        List<SecretSetInfo> info = db.listSets(owner);
+        List<SecretSetInfo> info = listAll(owner);
         assertEquals(1, info.size());
         assertEquals(setId, info.get(0).id());
         assertEquals("db-password", info.get(0).name());
@@ -92,7 +93,7 @@ class KeyVaultDbTest {
         assertThrows(KeyVaultDbException.class, () -> db.updateSet(other, setId, Map.of("key", "stolen")));
         assertThrows(KeyVaultDbException.class, () -> db.updateEntry(other, setId, "key", "stolen"));
         assertThrows(KeyVaultDbException.class, () -> db.deleteSet(other, setId));
-        assertTrue(db.listSets(other).isEmpty());
+        assertTrue(listAll(other).isEmpty());
         assertEquals(Map.of("key", "value"), db.readSet(owner, setId));
     }
 
@@ -160,13 +161,27 @@ class KeyVaultDbTest {
         db.deleteSet(owner, setId);
 
         assertThrows(KeyVaultDbException.class, () -> db.readSet(owner, setId));
-        assertTrue(db.listSets(owner).isEmpty());
+        assertTrue(listAll(owner).isEmpty());
     }
 
     @Test
     void applicationCodeCanInjectTheApi() {
         UUID owner = UuidV7.generate();
         assertEquals(Map.of("token", "abc"), app.storeAndRead(owner, "from-app", Map.of("token", "abc")));
+    }
+
+    /** Pages through the bounded listing API until a short page. */
+    private List<SecretSetInfo> listAll(UUID owner) {
+        List<SecretSetInfo> out = new ArrayList<>();
+        int offset = 0;
+        while (true) {
+            List<SecretSetInfo> page = db.listSets(owner, offset, KeyVaultLimits.MAX_PAGE_SIZE);
+            out.addAll(page);
+            if (page.size() < KeyVaultLimits.MAX_PAGE_SIZE) {
+                return out;
+            }
+            offset += page.size();
+        }
     }
 
     private boolean tableExists(String table) throws SQLException {

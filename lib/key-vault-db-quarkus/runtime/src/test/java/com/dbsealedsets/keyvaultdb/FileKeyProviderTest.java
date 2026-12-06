@@ -171,5 +171,10 @@ class FileKeyProviderTest {
         public int migrationAttempts() {
             return 3;
         }
+
+        @Override
+        public int migrationLockStaleSeconds() {
+            return 0;
+        }
     }
 }

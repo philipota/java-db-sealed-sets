@@ -191,13 +191,6 @@ public class JpaKeyVaultDb implements KeyVaultDb {
 
     @Override
     @Transactional
-    public List<SecretSetInfo> listSets(UUID ownerId) {
-        KeyVaultValidation.requireOwner(ownerId);
-        return metadata(ownerId, null, null);
-    }
-
-    @Override
-    @Transactional
     public List<SecretSetInfo> listSets(UUID ownerId, int offset, int limit) {
         KeyVaultValidation.requireOwner(ownerId);
         if (offset < 0 || limit < 1 || limit > KeyVaultLimits.MAX_PAGE_SIZE) {

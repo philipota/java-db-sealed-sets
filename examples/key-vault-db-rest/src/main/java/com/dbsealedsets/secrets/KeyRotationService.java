@@ -4,6 +4,7 @@ import com.dbsealedsets.keyvaultdb.KeyProvider;
 import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
 import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
+import com.dbsealedsets.keyvaultdb.KeyVaultLimits;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -78,7 +79,7 @@ public class KeyRotationService {
     }
 
     public RotationResult rotateOwnerSets(UUID owner) {
-        List<SecretSetInfo> sets = db.listSets(owner);
+        List<SecretSetInfo> sets = allSets(owner);
         long rotated = 0, skipped = 0, failed = 0;
         List<UUID> failedIds = new ArrayList<>();
         for (SecretSetInfo info : sets) {
@@ -116,6 +117,20 @@ public class KeyRotationService {
         audit.record("ROTATE_OWNER", owner, failed == 0,
                 "rotated=" + rotated + ",skipped=" + skipped + ",failed=" + failed);
         return new RotationResult(rotated, skipped, failed, failedIds, failed);
+    }
+
+    /** Pages through the bounded listing API until a short page. */
+    private List<SecretSetInfo> allSets(UUID owner) {
+        List<SecretSetInfo> out = new ArrayList<>();
+        int offset = 0;
+        while (true) {
+            List<SecretSetInfo> page = db.listSets(owner, offset, KeyVaultLimits.MAX_PAGE_SIZE);
+            out.addAll(page);
+            if (page.size() < KeyVaultLimits.MAX_PAGE_SIZE) {
+                return out;
+            }
+            offset += page.size();
+        }
     }
 
     public Map<String, Object> rotateAllSets() {

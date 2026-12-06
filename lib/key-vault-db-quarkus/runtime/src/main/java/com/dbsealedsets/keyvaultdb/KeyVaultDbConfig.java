@@ -54,4 +54,11 @@ public interface KeyVaultDbConfig {
     @WithName("migration-attempts")
     @WithDefault("3")
     int migrationAttempts();
+
+    /** Age in seconds after which a held Liquibase changelog lock is
+     *  force-released before migrating. {@code 0} (the default) never
+     *  force-releases a lock. */
+    @WithName("migration-lock-stale-seconds")
+    @WithDefault("0")
+    int migrationLockStaleSeconds();
 }

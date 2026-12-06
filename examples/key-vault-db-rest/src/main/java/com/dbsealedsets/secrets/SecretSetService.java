@@ -3,6 +3,7 @@ package com.dbsealedsets.secrets;
 import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
 import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
+import com.dbsealedsets.keyvaultdb.KeyVaultLimits;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -56,7 +57,7 @@ public class SecretSetService {
     }
 
     private SecretSetInfo findInfo(UUID owner, UUID id, String name) {
-        for (SecretSetInfo s : db.listSets(owner)) {
+        for (SecretSetInfo s : allSets(owner)) {
             if (s.id().equals(id)) return s;
         }
         return new SecretSetInfo(id, name, 0, OffsetDateTime.now(), OffsetDateTime.now());
@@ -91,14 +92,14 @@ public class SecretSetService {
     }
 
     public List<SecretSetInfo> listSets(UUID owner) {
-        List<SecretSetInfo> out = db.listSets(owner);
+        List<SecretSetInfo> out = allSets(owner);
         audit.record("LIST_SETS", owner, owner, null, null, true, null);
         return out;
     }
 
     public List<SecretSetInfo> listSetsByName(UUID owner, String name) {
         List<SecretSetInfo> out = new ArrayList<>();
-        for (SecretSetInfo s : db.listSets(owner)) {
+        for (SecretSetInfo s : allSets(owner)) {
             if (name != null && name.equals(s.name())) out.add(s);
         }
         audit.record("LIST_SETS", owner, owner, null, null, true, null);
@@ -117,7 +118,7 @@ public class SecretSetService {
     public long countSets(UUID owner, String name) {
         if (name == null || name.isBlank()) return db.countSets(owner);
         long c = 0;
-        for (SecretSetInfo s : db.listSets(owner)) {
+        for (SecretSetInfo s : allSets(owner)) {
             if (name.equals(s.name())) c++;
         }
         return c;
@@ -193,7 +194,7 @@ public class SecretSetService {
 
     public void deleteAllSets(UUID owner) {
         metrics.operation("delete_all", true, () -> {
-            for (SecretSetInfo s : db.listSets(owner)) {
+            for (SecretSetInfo s : allSets(owner)) {
                 db.deleteSet(owner, s.id());
             }
             audit.record("DELETE_ALL_SETS", owner, owner, null, null, true, null);
@@ -201,6 +202,23 @@ public class SecretSetService {
     }
 
     // --- helpers ---
+
+    /**
+     * Pages through the bounded listing API until a short page and returns the
+     * combined metadata. The REST contract still sees every set of the owner.
+     */
+    private List<SecretSetInfo> allSets(UUID owner) {
+        List<SecretSetInfo> out = new ArrayList<>();
+        int offset = 0;
+        while (true) {
+            List<SecretSetInfo> page = db.listSets(owner, offset, KeyVaultLimits.MAX_PAGE_SIZE);
+            out.addAll(page);
+            if (page.size() < KeyVaultLimits.MAX_PAGE_SIZE) {
+                return out;
+            }
+            offset += page.size();
+        }
+    }
 
     /** Keeps the REST contract stable while letting the mapper map typed library codes. */
     private static RuntimeException translate(KeyVaultDbException e, UUID setId) {
@@ -213,7 +231,7 @@ public class SecretSetService {
 
     private List<SecretSetInfo> filterAndSort(UUID owner, String name, Sort sort) {
         List<SecretSetInfo> out = new ArrayList<>();
-        for (SecretSetInfo s : db.listSets(owner)) {
+        for (SecretSetInfo s : allSets(owner)) {
             if (name != null && !name.isBlank() && !name.equals(s.name())) continue;
             out.add(s);
         }

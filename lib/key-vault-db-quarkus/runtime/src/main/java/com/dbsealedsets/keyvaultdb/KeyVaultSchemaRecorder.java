@@ -41,6 +41,8 @@ public class KeyVaultSchemaRecorder {
     static final String MIGRATION_DATASOURCE_PROPERTY = "quarkus.key-vault-db.migration-datasource";
     static final String LOCK_WAIT_PROPERTY = "quarkus.key-vault-db.migration-lock-wait-seconds";
     static final String ATTEMPTS_PROPERTY = "quarkus.key-vault-db.migration-attempts";
+    static final String STALE_LOCK_PROPERTY =
+            "quarkus.key-vault-db.migration-lock-stale-seconds";
 
     /**
      * Runs schema management according to the runtime configuration.
@@ -64,6 +66,9 @@ public class KeyVaultSchemaRecorder {
         int attempts = config
                 .getOptionalValue(ATTEMPTS_PROPERTY, Integer.class)
                 .orElse(KeyVaultSchemaMigrator.DEFAULT_ATTEMPTS);
+        int staleLockSeconds = config
+                .getOptionalValue(STALE_LOCK_PROPERTY, Integer.class)
+                .orElse(KeyVaultSchemaMigrator.DEFAULT_STALE_LOCK_SECONDS);
         String migrationDatasource = config
                 .getOptionalValue(MIGRATION_DATASOURCE_PROPERTY, String.class)
                 .map(String::trim)
@@ -84,7 +89,8 @@ public class KeyVaultSchemaRecorder {
             case VALIDATE -> KeyVaultSchemaMigrator.validate(dataSource, dbKind, table,
                     KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
             case MIGRATE -> KeyVaultSchemaMigrator.migrate(dataSource, dbKind, table,
-                    KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE, lockWaitSeconds, attempts);
+                    KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE, lockWaitSeconds, attempts,
+                    staleLockSeconds);
         }
     }
 

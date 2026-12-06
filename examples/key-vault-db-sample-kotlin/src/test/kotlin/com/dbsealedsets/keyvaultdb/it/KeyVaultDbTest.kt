@@ -2,6 +2,7 @@ package com.dbsealedsets.keyvaultdb.it
 
 import com.dbsealedsets.keyvaultdb.KeyVaultDb
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException
+import com.dbsealedsets.keyvaultdb.KeyVaultLimits
 import com.dbsealedsets.keyvaultdb.SecretSetInfo
 import com.dbsealedsets.keyvaultdb.UuidV7
 import io.agroal.api.AgroalDataSource
@@ -63,7 +64,7 @@ class KeyVaultDbTest {
 
         assertEquals(7, setId.version(), "set ids must be UUIDv7")
         assertEquals(secrets, db.readSet(owner, setId))
-        val info: List<SecretSetInfo> = db.listSets(owner)
+        val info: List<SecretSetInfo> = listAll(owner)
         assertEquals(1, info.size)
         assertEquals(setId, info[0].id())
         assertEquals("db-password", info[0].name())
@@ -82,7 +83,7 @@ class KeyVaultDbTest {
         assertThrows(KeyVaultDbException::class.java) { db.updateSet(other, setId, mapOf("key" to "stolen")) }
         assertThrows(KeyVaultDbException::class.java) { db.updateEntry(other, setId, "key", "stolen") }
         assertThrows(KeyVaultDbException::class.java) { db.deleteSet(other, setId) }
-        assertTrue(db.listSets(other).isEmpty())
+        assertTrue(listAll(other).isEmpty())
         assertEquals(mapOf("key" to "value"), db.readSet(owner, setId))
     }
 
@@ -150,13 +151,25 @@ class KeyVaultDbTest {
         db.deleteSet(owner, setId)
 
         assertThrows(KeyVaultDbException::class.java) { db.readSet(owner, setId) }
-        assertTrue(db.listSets(owner).isEmpty())
+        assertTrue(listAll(owner).isEmpty())
     }
 
     @Test
     fun applicationCodeCanInjectTheApi() {
         val owner = UuidV7.generate()
         assertEquals(mapOf("token" to "abc"), app.storeAndRead(owner, "from-app", mapOf("token" to "abc")))
+    }
+
+    /** Pages through the bounded listing API until a short page. */
+    private fun listAll(owner: UUID): List<SecretSetInfo> {
+        val out = mutableListOf<SecretSetInfo>()
+        var offset = 0
+        while (true) {
+            val page = db.listSets(owner, offset, KeyVaultLimits.MAX_PAGE_SIZE)
+            out.addAll(page)
+            if (page.size < KeyVaultLimits.MAX_PAGE_SIZE) return out
+            offset += page.size
+        }
     }
 
     private fun tableExists(table: String): Boolean {

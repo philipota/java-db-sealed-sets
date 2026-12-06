@@ -14,18 +14,18 @@ Items marked `done` satisfy every acceptance criterion below. Items marked `in p
 
 | Item | Severity | Status | What it changes |
 |---|---|---|---|
-| 1. Atomic, concurrency-safe rotation | Blocker | in progress | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
+| 1. Atomic, concurrency-safe rotation | Blocker | done | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
 | 2. Safe and optional schema bootstrap | High | in progress | `schema-management=none\|validate\|migrate`, pre-Hibernate startup ordering, separate migration credentials, lock handling and DDL documentation. |
-| 3. Naming, configuration and schema correctness | High | in progress | Compose instead of replacing the application's naming strategy; make prefix/schema build-time-fixed and treat schema as a real schema. |
+| 3. Naming, configuration and schema correctness | High | done | Compose instead of replacing the application's naming strategy; make prefix/schema build-time-fixed and treat schema as a real schema. |
 | 4. Input limits and error taxonomy | High | done | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
-| 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
+| 5. Bounded listing and metadata queries | High | done | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
 | 6. Key identity and lifecycle | High | done | A row-level key fingerprint bound to each write, rejection of identical current/previous keys, and `FileKeyProvider` tests. KMS/key-id lifecycle remains out of scope. |
 | 7. Shippable artifact | High/Medium | done | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
-| 8. Production test suite | High | in progress | The failure-mode tests that gate a production release. |
+| 8. Production test suite | High | done | The failure-mode tests that gate a production release. |
 
 ## 1. Atomic, concurrency-safe rotation (Blocker)
 
-**Current state (in progress).** The library exposes `rotateSet(ownerId, setId)`, `rotateOwnerSets(ownerId)` and `countSetsNeedingRotation(ownerId)`; each set is row-locked, decrypted with its stored version and re-encrypted with the current key in one transaction, and the REST example calls `rotateSet` per set. `JpaKeyVaultDbConcurrencyTest` exercises two independent `EntityManagerFactory` instances on H2 and covers lost-update prevention, idempotent re-runs and a writer racing a rotator. Remaining gap: the rotation-concurrency tests run only on H2; the real-database suites exercise concurrent writers but not a writer racing a rotator, so the "H2 and at least one real database" criterion is not met.
+**Current state (done).** The library exposes `rotateSet(ownerId, setId)`, `rotateOwnerSets(ownerId)` and `countSetsNeedingRotation(ownerId)`; each set is row-locked, decrypted with its stored version and re-encrypted with the current key in one transaction, and the REST example calls `rotateSet` per set. `JpaKeyVaultDbConcurrencyTest` exercises two independent `EntityManagerFactory` instances and covers lost-update prevention, idempotent re-runs and a writer racing a rotator. The full concurrency suite now runs on H2, PostgreSQL, MariaDB, MySQL, MSSQL and Oracle through the database matrix.
 
 **Work.**
 
@@ -44,7 +44,7 @@ Items marked `done` satisfy every acceptance criterion below. Items marked `in p
 
 ## 2. Safe and optional schema bootstrap (High)
 
-**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. A least-privilege migration datasource is supported through `quarkus.key-vault-db.migration-datasource`: the recorder resolves that named Agroal datasource with the `io.quarkus.agroal.DataSource` qualifier, uses it only for Liquibase, and fails with `VALIDATION` when the bean is missing; it must point at the same physical database and engine as the runtime datasource. Both `validate` and `migrate` preflight a non-empty configured schema via `DatabaseMetaData.getSchemas()` and fail with `SCHEMA` when it does not exist; the library never creates schemas. Remaining gap: no test covers a deliberately held or stale Liquibase changelog lock against a real database.
+**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. A least-privilege migration datasource is supported through `quarkus.key-vault-db.migration-datasource`: the recorder resolves that named Agroal datasource with the `io.quarkus.agroal.DataSource` qualifier, uses it only for Liquibase, and fails with `VALIDATION` when the bean is missing; it must point at the same physical database and engine as the runtime datasource. Both `validate` and `migrate` preflight a non-empty configured schema via `DatabaseMetaData.getSchemas()` and fail with `SCHEMA` when it does not exist; the library never creates schemas. Changelog locks are now handled predictably: `quarkus.key-vault-db.migration-lock-stale-seconds` (default `0`, force-release disabled) releases a lock older than the threshold before the update, while a younger lock is waited on through Liquibase and surfaces as `TRANSIENT` on timeout. Held and stale locks are covered by tests on all six databases through the database matrix. Remaining gap: operator-run recovery (how to inspect and clear a lock manually, and when to use it) is documented but not automated.
 
 **Work.**
 
@@ -52,7 +52,7 @@ Items marked `done` satisfy every acceptance criterion below. Items marked `in p
 - ~~Allow a separate migration datasource/credentials so the runtime user does not need DDL rights.~~ Done: `quarkus.key-vault-db.migration-datasource` selects a named datasource for Liquibase, resolved with the `io.quarkus.agroal.DataSource` qualifier; it must target the same database/engine as the runtime datasource.
 - ~~Run migration before Hibernate initializes the entity manager factory, or document and test the guaranteed order.~~ Done: a `RUNTIME_INIT` recorder produces `JdbcDataSourceSchemaReadyBuildItem`, which Hibernate ORM consumes before starting persistence units; the examples test `generation=validate` on a fresh database.
 - ~~Preflight the configured schema and fail with a typed error instead of auto-creating it.~~ Done: `validate`/`migrate` check `DatabaseMetaData.getSchemas()` and raise `SCHEMA` with `configured schema does not exist: <schema>`.
-- Configure and document Liquibase lock timeout/stale-lock recovery.
+- ~~Configure and document Liquibase lock timeout/stale-lock recovery.~~ Done: `migration-lock-wait-seconds` and `migration-attempts` exist, `migration-lock-stale-seconds` (default off) force-releases a stale lock, and held/stale lock tests run on all six databases. Operator-run recovery remains documented in [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md).
 - Document required DDL privileges and the failure modes for each mode.
 
 **Acceptance criteria.**
@@ -60,13 +60,13 @@ Items marked `done` satisfy every acceptance criterion below. Items marked `in p
 - `none` performs no DDL and does not acquire a Liquibase lock.
 - `validate` fails fast with a typed error when the schema is missing or out of date.
 - `migrate` still works with the runtime datasource, and with a separate migration datasource when configured.
-- A non-empty configured schema is verified to exist before any Liquibase work, and a missing schema is not auto-created. *Covered by the JPA migrator tests on H2.*
+- A non-empty configured schema is verified to exist before any Liquibase work, and a missing schema is not auto-created. *Covered by the JPA migrator tests on every database.*
 - Startup ordering is covered by a test (migration before ORM validation). *Covered by the sample, Kotlin sample and REST example suites, which run `schema-management=migrate` with `quarkus.hibernate-orm.database.generation=validate`.*
-- A deliberately held/stale changelog lock is handled predictably and documented. *Still open: real-database lock/stale-lock coverage is the remaining item.*
+- A deliberately held/stale changelog lock is handled predictably and documented. *Covered by the JPA migrator tests on all six databases; manual recovery is documented in [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md).*
 
 ## 3. Naming, configuration and schema correctness (High)
 
-**Current state (in progress).** `KeyVaultNamingStrategy` composes with the application's physical naming strategy configured through `quarkus.hibernate-orm.physical-naming-strategy` (falling back to the `hibernate.physical_naming_strategy` system property and then Hibernate's standard implementation), so application entities keep their own physical names while the key-vault table is still prefixed. The schema is applied through `toPhysicalSchemaName` as a real schema identifier instead of being folded into the table name. `table-prefix` and `schema` moved to a build-time-fixed config root, and an unknown db-kind is rejected with `VALIDATION` instead of silently defaulting to PostgreSQL. A strategy configured only in `persistence.xml` remains unsupported (configure it through `quarkus.hibernate-orm.physical-naming-strategy`), and schema creation stays the deployment's responsibility. Remaining gap: the non-empty-schema test runs only on H2; the PostgreSQL suite uses an empty schema, so the "H2 and PostgreSQL" criterion is not met.
+**Current state (done).** `KeyVaultNamingStrategy` composes with the application's physical naming strategy configured through `quarkus.hibernate-orm.physical-naming-strategy` (falling back to the `hibernate.physical_naming_strategy` system property and then Hibernate's standard implementation), so application entities keep their own physical names while the key-vault table is still prefixed. The schema is applied through `toPhysicalSchemaName` as a real schema identifier instead of being folded into the table name. `table-prefix` and `schema` moved to a build-time-fixed config root, and an unknown db-kind is rejected with `VALIDATION` instead of silently defaulting to PostgreSQL. A strategy configured only in `persistence.xml` remains unsupported (configure it through `quarkus.hibernate-orm.physical-naming-strategy`), and schema creation stays the deployment's responsibility. The non-empty-schema test resolves the connection's current schema, so it runs on every database in the matrix, including PostgreSQL.
 
 **Work.**
 
@@ -102,7 +102,7 @@ Items marked `done` satisfy every acceptance criterion below. Items marked `in p
 
 ## 5. Bounded listing and metadata queries (High)
 
-**Current state (in progress).** `listSets(ownerId, offset, limit)` returns a bounded metadata projection without loading `encrypted_blob`, `countSets`/`countSetsNeedingRotation` count in SQL and the Liquibase changelog adds an `(owner_id, created_at)` index. Remaining gap: the legacy unbounded `listSets(UUID)` overload still exists (and the REST example still uses it), so listing can still return an unbounded result set.
+**Current state (done).** `listSets(ownerId, offset, limit)` returns a bounded metadata projection without loading `encrypted_blob`, `countSets`/`countSetsNeedingRotation` count in SQL and the Liquibase changelog adds an `(owner_id, created_at)` index. The legacy unbounded `listSets(UUID)` overload has been removed from the public interface and the JPA implementation. The REST example and both samples page through the bounded API until a short page, so no caller can request an unbounded result set from the library.
 
 **Work.**
 
@@ -160,7 +160,7 @@ Items marked `done` satisfy every acceptance criterion below. Items marked `in p
 
 ## 8. Production test suite (High)
 
-**Current state (in progress).** The suite covers AAD/tenant binding, rotation idempotence and concurrency (H2), input limits, key misconfiguration, non-empty schema (H2), typed errors, caller-managed transactions and named/migration datasources. Remaining gap: the CI database matrix (H2, PostgreSQL, MariaDB, MySQL, MSSQL, Oracle) can still be extended so every failure-mode test runs against every supported database.
+**Current state (done).** The suite covers AAD/tenant binding, rotation idempotence and concurrency, input limits, key misconfiguration, non-empty schema, typed errors, caller-managed transactions, named/migration datasources and held/stale changelog locks. The library JPA suite runs every test against H2, PostgreSQL, MariaDB, MySQL, MSSQL and Oracle through the database matrix, so failure-mode coverage is no longer H2-only.
 
 **Work.** Add focused tests for the failure modes this roadmap changes:
 

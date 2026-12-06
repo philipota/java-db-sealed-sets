@@ -218,8 +218,8 @@ Verified in this workspace (Surefire reports, per database where applicable):
 | Module | Tests |
 |---|---:|
 | `examples/key-vault-db-rest` | 141 / database |
-| `lib/key-vault-db-core` | 6 |
-| `lib/key-vault-db-jpa` | 43 / database |
+| `lib/key-vault-db-core` | 7 |
+| `lib/key-vault-db-jpa` | 45 / database |
 | `examples/key-vault-db-sample` | 15 / database |
 | `examples/key-vault-db-sample-kotlin` | 14 / database |
 

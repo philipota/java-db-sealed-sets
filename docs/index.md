@@ -102,7 +102,7 @@ quarkus.key-vault-db.schema=
 UUID setId = db.createSet(ownerId, "api-keys", Map.of("stripe", "..."));
 Map<String, String> secrets = db.readSet(ownerId, setId);
 db.updateEntry(ownerId, setId, "stripe", "rotated");
-List<SecretSetInfo> sets = db.listSets(ownerId);
+List<SecretSetInfo> sets = db.listSets(ownerId, 0, 100); // one metadata page
 db.deleteSet(ownerId, setId);
 ```
 
@@ -128,8 +128,8 @@ Counts are per database where the suite is database-backed.
 | Module | Tests |
 |---|---:|
 | `examples/key-vault-db-rest` | 141 / database |
-| `lib/key-vault-db-core` | 6 |
-| `lib/key-vault-db-jpa` | 43 / database |
+| `lib/key-vault-db-core` | 7 |
+| `lib/key-vault-db-jpa` | 45 / database |
 | `examples/key-vault-db-sample` | 15 / database |
 | `examples/key-vault-db-sample-kotlin` | 14 / database |
 

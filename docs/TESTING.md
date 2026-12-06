@@ -26,12 +26,12 @@ against every selected database.
 |---|---:|---|
 | `examples/key-vault-db-rest` | 141 / database | `@QuarkusTest` / REST Assured, all six databases |
 | `lib/key-vault-db-core` | 6 | Unit tests (table name/validation), database-independent |
-| `lib/key-vault-db-jpa` | 43 / database | JPA + Liquibase on each of h2, postgresql, mariadb, mysql, mssql, oracle |
+| `lib/key-vault-db-jpa` | 45 / database | JPA + Liquibase on each of h2, postgresql, mariadb, mysql, mssql, oracle (includes held/stale changelog-lock tests) |
 | `examples/key-vault-db-sample` | 15 / database | Quarkus consumer, all six databases |
 | `examples/key-vault-db-sample-kotlin` | 14 / database | Kotlin Quarkus consumer, h2/postgresql/mariadb |
 
-The library's JPA suite therefore runs 43 tests on each of the six supported
-databases (258 test executions per full matrix), and the REST suite runs 141 on
+The library's JPA suite therefore runs 45 tests on each of the six supported
+databases (270 test executions per full matrix), and the REST suite runs 141 on
 each (846 test executions per full matrix).
 
 ## Prerequisites
@@ -54,7 +54,7 @@ properties the JPA suite uses a unique in-memory H2 database per test, applies
 the Liquibase changelog, and validates the JPA mapping with Hibernate
 `validate`.
 
-To run the same 43 JPA tests against another database, point `TestDatabase` at
+To run the same 45 JPA tests against another database, point `TestDatabase` at
 it:
 
 ```bash

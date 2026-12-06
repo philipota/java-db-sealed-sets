@@ -70,15 +70,6 @@ public interface KeyVaultDb {
     void deleteSet(UUID ownerId, UUID setId);
 
     /**
-     * Lists metadata (never secrets) of every set owned by {@code ownerId},
-     * ordered newest first.
-     *
-     * <p>This loads only metadata columns, but the result is unbounded. Owners
-     * with many sets should use {@link #listSets(UUID, int, int)}.
-     */
-    List<SecretSetInfo> listSets(UUID ownerId);
-
-    /**
      * Lists one page of set metadata (never secrets) for {@code ownerId},
      * ordered newest first (by creation time descending, then id descending).
      *

@@ -163,7 +163,7 @@ class JpaKeyVaultDbTest {
         UUID owner = UUID.randomUUID();
         readWrite(db -> db.createSet(owner, "n1", Map.of()));
         readWrite(db -> db.createSet(owner, "n2", Map.of()));
-        List<SecretSetInfo> list = readWrite(db -> db.listSets(owner));
+        List<SecretSetInfo> list = readWrite(db -> db.listSets(owner, 0, KeyVaultLimits.MAX_PAGE_SIZE));
         assertEquals(2, list.size());
         assertEquals(2L, readWrite(db -> db.countSets(owner)).longValue());
         assertEquals(0L, readWrite(db -> db.countSets(UUID.randomUUID())).longValue());
@@ -241,7 +241,7 @@ class JpaKeyVaultDbTest {
         updateCreatedAt(set3, 3_000L);
 
         assertEquals(List.of("n3", "n2", "n1"),
-                names(readWrite(db -> db.listSets(owner))));
+                names(readWrite(db -> db.listSets(owner, 0, KeyVaultLimits.MAX_PAGE_SIZE))));
 
         Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         statistics.clear();

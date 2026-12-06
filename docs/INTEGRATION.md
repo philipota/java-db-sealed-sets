@@ -109,8 +109,8 @@ public class CredentialStore {
         db.updateEntry(ownerId, setId, "password", value);
     }
 
-    public List<SecretSetInfo> list(UUID ownerId) {
-        return db.listSets(ownerId); // metadata only
+    public List<SecretSetInfo> list(UUID ownerId, int offset, int limit) {
+        return db.listSets(ownerId, offset, limit); // one metadata page, bounded
     }
 
     public void delete(UUID ownerId, UUID setId) {

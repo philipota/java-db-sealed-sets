@@ -12,15 +12,20 @@ import liquibase.database.Database;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.exception.LiquibaseException;
+import liquibase.lockservice.DatabaseChangeLogLock;
+import liquibase.lockservice.LockService;
+import liquibase.lockservice.LockServiceFactory;
 import liquibase.resource.ClassLoaderResourceAccessor;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.logging.Logger;
 
 /**
  * Applies or validates the Liquibase changelog that creates the Key Vault DB
@@ -34,6 +39,11 @@ public final class KeyVaultSchemaMigrator {
     public static final int DEFAULT_LOCK_WAIT_SECONDS = 30;
 
     public static final int DEFAULT_ATTEMPTS = 3;
+
+    /** Default stale-lock threshold in seconds; {@code 0} disables force-release. */
+    public static final int DEFAULT_STALE_LOCK_SECONDS = 0;
+
+    private static final Logger LOG = Logger.getLogger(KeyVaultSchemaMigrator.class.getName());
 
     /** Stable, non-sensitive client message for an out-of-date schema. */
     static final String SCHEMA_NOT_MIGRATED_MESSAGE = "Key Vault DB schema is not migrated: "
@@ -61,16 +71,12 @@ public final class KeyVaultSchemaMigrator {
     public static void migrate(DataSource dataSource, String dbKind,
                                KeyVaultTableName table, String changelogTableName) {
         migrate(dataSource, dbKind, table, changelogTableName,
-                DEFAULT_LOCK_WAIT_SECONDS, DEFAULT_ATTEMPTS);
+                DEFAULT_LOCK_WAIT_SECONDS, DEFAULT_ATTEMPTS, DEFAULT_STALE_LOCK_SECONDS);
     }
 
     /**
-     * Migrates the database to the current Key Vault DB schema.
-     *
-     * <p>Transient Liquibase failures are retried up to {@code attempts} times
-     * with a short backoff. After the last failure the exception is classified
-     * as {@link KeyVaultErrorCode#TRANSIENT}; its cause is kept for logs but its
-     * message never contains SQL.
+     * Migrates the database to the current Key Vault DB schema, keeping the
+     * default stale-lock handling (force-release disabled).
      *
      * @param dataSource          datasource used for the migration
      * @param dbKind              Quarkus datasource kind ({@code h2}, {@code postgresql}, ...)
@@ -82,6 +88,36 @@ public final class KeyVaultSchemaMigrator {
     public static void migrate(DataSource dataSource, String dbKind,
                                KeyVaultTableName table, String changelogTableName,
                                int lockWaitSeconds, int attempts) {
+        migrate(dataSource, dbKind, table, changelogTableName,
+                lockWaitSeconds, attempts, DEFAULT_STALE_LOCK_SECONDS);
+    }
+
+    /**
+     * Migrates the database to the current Key Vault DB schema.
+     *
+     * <p>Transient Liquibase failures are retried up to {@code attempts} times
+     * with a short backoff. After the last failure the exception is classified
+     * as {@link KeyVaultErrorCode#TRANSIENT}; its cause is kept for logs but its
+     * message never contains SQL.
+     *
+     * <p>When {@code staleLockSeconds} is positive, a Liquibase changelog lock
+     * older than that threshold is force-released before the update. A younger
+     * lock (or any lock when stale handling is disabled) is left in place and
+     * the normal Liquibase lock wait applies; a timeout surfaces as
+     * {@link KeyVaultErrorCode#TRANSIENT}.
+     *
+     * @param dataSource          datasource used for the migration
+     * @param dbKind              Quarkus datasource kind ({@code h2}, {@code postgresql}, ...)
+     * @param table               validated physical table and index names
+     * @param changelogTableName  base name of the Liquibase changelog table
+     * @param lockWaitSeconds     how long to wait for the Liquibase changelog lock
+     * @param attempts            maximum number of attempts, at least one
+     * @param staleLockSeconds    age after which a held lock is force-released;
+     *                            {@code 0} or negative disables force-release
+     */
+    public static void migrate(DataSource dataSource, String dbKind,
+                               KeyVaultTableName table, String changelogTableName,
+                               int lockWaitSeconds, int attempts, int staleLockSeconds) {
         // Validate and normalize the kind even though Liquibase detects the
         // dialect from the JDBC connection itself.
         normalize(dbKind);
@@ -89,7 +125,7 @@ public final class KeyVaultSchemaMigrator {
         Exception last = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
-                apply(dataSource, table, changelogTableName, lockWaitSeconds);
+                apply(dataSource, table, changelogTableName, lockWaitSeconds, staleLockSeconds);
                 return;
             } catch (SQLException | LiquibaseException e) {
                 last = e;
@@ -129,7 +165,8 @@ public final class KeyVaultSchemaMigrator {
     }
 
     private static void apply(DataSource dataSource, KeyVaultTableName table,
-                              String changelogTableName, int lockWaitSeconds)
+                              String changelogTableName, int lockWaitSeconds,
+                              int staleLockSeconds)
             throws SQLException, LiquibaseException {
         long waitSeconds = Math.max(1, lockWaitSeconds);
         // Liquibase 4.29 removed the Liquibase#setDatabaseChangeLogLockWaitTime/
@@ -144,6 +181,7 @@ public final class KeyVaultSchemaMigrator {
                             GlobalConfiguration.CHANGELOGLOCK_WAIT_TIME.getKey(), waitMinutes,
                             GlobalConfiguration.CHANGELOGLOCK_POLL_RATE.getKey(), pollSeconds),
                     () -> withLiquibase(dataSource, table, changelogTableName, liquibase -> {
+                        handleHeldLock(liquibase, staleLockSeconds);
                         liquibase.update(new Contexts(), new LabelExpression());
                         return null;
                     }));
@@ -158,6 +196,50 @@ public final class KeyVaultSchemaMigrator {
         } catch (Exception e) {
             throw new LiquibaseException(e);
         }
+    }
+
+    /**
+     * Handles an already held changelog lock before the update.
+     *
+     * <p>A lock older than {@code staleLockSeconds} is force-released (when
+     * stale handling is enabled). A younger lock, or any lock while stale
+     * handling is disabled, is waited on through Liquibase's own lock service
+     * so the configured wait time applies and a timeout is reported as
+     * {@link KeyVaultErrorCode#TRANSIENT}. Waiting explicitly matters because
+     * Liquibase's fast-check can skip lock acquisition when no change set is
+     * pending; an operator-held lock must still fail predictably. The log line
+     * names only the lock id and age, never a secret or connection detail.
+     */
+    private static void handleHeldLock(Liquibase liquibase, int staleLockSeconds)
+            throws LiquibaseException {
+        DatabaseChangeLogLock[] locks = liquibase.listLocks();
+        if (locks.length == 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (staleLockSeconds > 0) {
+            for (DatabaseChangeLogLock lock : locks) {
+                Date granted = lock.getLockGranted();
+                if (granted == null) {
+                    continue;
+                }
+                long ageMillis = now - granted.getTime();
+                if (ageMillis > staleLockSeconds * 1000L) {
+                    liquibase.forceReleaseLocks();
+                    LOG.info("Released stale Key Vault DB Liquibase changelog lock id="
+                            + lock.getId() + " ageSeconds=" + (ageMillis / 1000L));
+                    return;
+                }
+            }
+        }
+        // A live lock: wait for the configured Liquibase timeout, then let the
+        // normal update path acquire the lock itself. Releasing immediately
+        // avoids holding a lock when no change set is pending.
+        LockService lockService = LockServiceFactory.getInstance()
+                .getLockService(liquibase.getDatabase());
+        lockService.init();
+        lockService.waitForLock();
+        lockService.releaseLock();
     }
 
     /**
@@ -183,7 +265,7 @@ public final class KeyVaultSchemaMigrator {
                 database.setDefaultSchemaName(table.schema());
             }
             database.setDatabaseChangeLogTableName(changelogTable);
-            database.setDatabaseChangeLogLockTableName(changelogTable + "_lk");
+            database.setDatabaseChangeLogLockTableName(lockTable(changelogTable));
 
             liquibase = new Liquibase(CHANGELOG, new ClassLoaderResourceAccessor(), database);
             liquibase.getChangeLogParameters().set("table", table.tableName());
@@ -254,6 +336,11 @@ public final class KeyVaultSchemaMigrator {
         }
         String hash = Integer.toUnsignedString(physical.hashCode(), 36);
         return "keyvaultdb_" + hash + "_chglog";
+    }
+
+    /** The Liquibase lock table paired with a changelog table. */
+    static String lockTable(String changelogTable) {
+        return changelogTable + "_lk";
     }
 
     static String normalize(String raw) {

@@ -4,7 +4,7 @@ Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus applicat
 
 **JVM-only status.** The extension is supported and tested on the JVM only. Native image is neither supported nor tested: no native build or native test is part of CI.
 
-**Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaRecorder` (at runtime init, using the runtime datasource). The recorder runs **before Hibernate ORM initialises its persistence units**, so a fresh database can be migrated and then validated with `quarkus.hibernate-orm.database.generation=validate`. The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate least-privilege migration datasource can be selected with `quarkus.key-vault-db.migration-datasource=<name>`; it must point at the same physical database and use the same database engine as the runtime datasource. When a schema is configured, `validate` and `migrate` preflight it and fail with a typed `SCHEMA` error if it does not exist; the library never creates schemas. Real-database lock/stale-lock coverage remains open ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
+**Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaRecorder` (at runtime init, using the runtime datasource). The recorder runs **before Hibernate ORM initialises its persistence units**, so a fresh database can be migrated and then validated with `quarkus.hibernate-orm.database.generation=validate`. The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate least-privilege migration datasource can be selected with `quarkus.key-vault-db.migration-datasource=<name>`; it must point at the same physical database and use the same database engine as the runtime datasource. When a schema is configured, `validate` and `migrate` preflight it and fail with a typed `SCHEMA` error if it does not exist; the library never creates schemas. A held changelog lock is waited on and surfaces as `TRANSIENT` on timeout; a lock older than `migration-lock-stale-seconds` (default `0`, disabled) is force-released before migrating. Held and stale lock handling is covered on all six databases; operator-run recovery remains a documented procedure ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
 
 ## What it provides
 
@@ -71,6 +71,8 @@ quarkus.key-vault-db.schema=
 quarkus.key-vault-db.schema-management=validate
 quarkus.key-vault-db.migration-lock-wait-seconds=30
 quarkus.key-vault-db.migration-attempts=3
+# 0 = never force-release a held Liquibase lock; >0 releases one older than N seconds.
+quarkus.key-vault-db.migration-lock-stale-seconds=0
 ```
 
 | Property | Required | Default | Meaning |
@@ -84,6 +86,7 @@ quarkus.key-vault-db.migration-attempts=3
 | `quarkus.key-vault-db.migration-datasource` | no | empty | Name of an optional named Quarkus datasource used only for schema management (`validate`/`migrate`). Absent means the default datasource. The named datasource must point at the same physical database and use the same database engine as the runtime datasource; the runtime datasource's `db-kind` is used for table naming. |
 | `quarkus.key-vault-db.migration-lock-wait-seconds` | no | `30` | How long `migrate` waits for the Liquibase changelog lock. Liquibase stores this in whole minutes, so the value is rounded up (30 s waits one minute). |
 | `quarkus.key-vault-db.migration-attempts` | no | `3` | Maximum attempts for a transient Liquibase failure, with a 1 s backoff between attempts. The final failure is a `TRANSIENT` error. |
+| `quarkus.key-vault-db.migration-lock-stale-seconds` | no | `0` | Age in seconds after which a held Liquibase changelog lock is force-released before migrating. `0` (default) never force-releases a lock; a younger lock is waited on and a timeout becomes `TRANSIENT`. |
 
 A missing, unreadable or wrongly sized key fails startup with the generic message `Master key unavailable` (no key material is logged). If the current and previous key files contain identical material, startup fails with `current and previous master keys must differ`.
 
@@ -106,7 +109,7 @@ A physical naming strategy configured **only in `persistence.xml`** is not visib
 
 - `none` — no DDL and no Liquibase lock. The schema must already exist and be current.
 - `validate` (default) — opens the changelog, lists unrun change sets and fails startup with a `SCHEMA` error when any remain. It does not apply the key-vault change sets, though Liquibase may create its bookkeeping changelog/lock tables.
-- `migrate` — applies the changelog with Liquibase. Transient Liquibase failures are retried up to `migration-attempts` with a short backoff; the final failure is `TRANSIENT`.
+- `migrate` — applies the changelog with Liquibase. Transient Liquibase failures are retried up to `migration-attempts` with a short backoff; the final failure is `TRANSIENT`. A held changelog lock is waited on, or force-released when it is older than `migration-lock-stale-seconds` (default off).
 
 **Schema preflight.** When `quarkus.key-vault-db.schema` is non-empty, both `validate` and `migrate` first check that the schema exists on the connection (`DatabaseMetaData.getSchemas()`, compared case-insensitively because unquoted identifiers fold to upper case on H2/Oracle and lower case elsewhere). A missing schema fails startup with a typed `SCHEMA` error: `configured schema does not exist: <schema>`. The library never creates the schema; create it out of band with the deployment's DDL role.
 
@@ -148,7 +151,7 @@ import java.util.UUID;
 UUID setId = db.createSet(ownerId, "api-keys", Map.of("stripe", "sk_live_..."));
 Map<String, String> secrets = db.readSet(ownerId, setId);
 db.updateEntry(ownerId, setId, "stripe", "rotated");
-List<SecretSetInfo> sets = db.listSets(ownerId); // metadata only
+List<SecretSetInfo> sets = db.listSets(ownerId, 0, 100); // one metadata page
 db.deleteSet(ownerId, setId);
 ```
 

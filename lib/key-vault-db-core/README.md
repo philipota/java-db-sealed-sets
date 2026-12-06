@@ -25,7 +25,6 @@ public interface KeyVaultDb {
     void updateEntry(UUID ownerId, UUID setId, String key, String value);
     void deleteEntry(UUID ownerId, UUID setId, String key); // missing entry is a no-op
     void deleteSet(UUID ownerId, UUID setId);
-    List<SecretSetInfo> listSets(UUID ownerId);             // metadata only, newest first
     List<SecretSetInfo> listSets(UUID ownerId, int offset, int limit); // paged, metadata only
     long countSets(UUID ownerId);
     int rotateSet(UUID ownerId, UUID setId);                // 1 = re-encrypted, 0 = current
@@ -40,7 +39,7 @@ All public methods are `@Transactional` with `REQUIRED` propagation in the JPA i
 
 - A secret set is bound to an owner: implementations encrypt/decrypt with AAD derived from `ownerId`, `setId`, `name` and `keyVersion`, so a row cannot be read under another owner, set, name or key version.
 - `readSet` / mutations fail with a stable "not found or access denied" style error (`NOT_FOUND_OR_DENIED`) when the set does not belong to the owner.
-- `listSets` returns metadata only, never secrets; the paged overload is bounded by `KeyVaultLimits.MAX_PAGE_SIZE`.
+- `listSets` returns metadata only, never secrets; it is paged and bounded by `KeyVaultLimits.MAX_PAGE_SIZE`, and there is no unbounded listing API.
 - `null`/blank names and keys, and `null` owner/set ids, fail with `VALIDATION`; `null` values are allowed.
 - Names are limited to `MAX_NAME_BYTES` (255) UTF-8 bytes, matching the physical column.
 - Limits in `KeyVaultLimits` are enforced before anything is persisted.
