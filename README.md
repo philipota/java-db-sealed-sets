@@ -234,6 +234,7 @@ For the DB matrix and local container notes, see [docs/TESTING.md](docs/TESTING.
 - [Library roadmap](docs/LIBRARY_ROADMAP.md)
 - [Integration guide](docs/INTEGRATION.md)
 - [Testing](docs/TESTING.md)
+- [Releasing](docs/RELEASING.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 - [Threat model](docs/THREAT_MODEL.md)

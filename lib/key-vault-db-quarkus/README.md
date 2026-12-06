@@ -2,7 +2,7 @@
 
 Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus application. It exposes `KeyVaultDb` as a CDI bean, loads master keys from files, and applies or validates the Liquibase schema at startup.
 
-**JVM-only status.** The extension is currently supported and tested on the JVM only. Quarkus native-image mode is not supported or tested.
+**JVM-only status.** The extension is supported and tested on the JVM only. Native image is neither supported nor tested: no native build or native test is part of CI.
 
 **Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaBootstrap` (on `StartupEvent`, using the runtime datasource). The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate migration datasource/credentials and pre-Hibernate ordering are not implemented yet ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
 
