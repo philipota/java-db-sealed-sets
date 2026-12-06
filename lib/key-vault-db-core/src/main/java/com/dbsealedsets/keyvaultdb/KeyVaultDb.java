@@ -21,7 +21,7 @@ import java.util.UUID;
  *       {@code null} entry.</li>
  *   <li>A {@code null} owner id or set id raises
  *       {@link KeyVaultDbException} with {@link KeyVaultErrorCode#VALIDATION}.</li>
- *   <li>The limits in {@link KeyVaultLimits} are enforced (name length, key and
+ *   <li>The limits in {@link KeyVaultLimits} are enforced (name byte size, key and
  *       value size, entry count, encoded plaintext size and page size).</li>
  * </ul>
  *
@@ -40,7 +40,7 @@ public interface KeyVaultDb {
      *
      * @param ownerId non-null owner; the owner becomes part of the AEAD AAD
      * @param name    non-null, non-blank name of at most
-     *                {@link KeyVaultLimits#MAX_NAME_CHARS} characters
+     *                {@link KeyVaultLimits#MAX_NAME_BYTES} UTF-8 bytes
      * @param secrets non-null map; keys must be non-null/non-blank and values may
      *                be {@code null}; the limits in {@link KeyVaultLimits} apply
      * @throws KeyVaultDbException with {@link KeyVaultErrorCode#VALIDATION} for
@@ -48,7 +48,13 @@ public interface KeyVaultDb {
      */
     UUID createSet(UUID ownerId, String name, Map<String, String> secrets);
 
-    /** Reads a set. Fails with {@link KeyVaultDbException} when owner or id do not match. */
+    /**
+     * Reads a set. Fails with {@link KeyVaultDbException} when owner or id do not
+     * match.
+     *
+     * <p>The returned map is unmodifiable; its iteration order is the order in
+     * which entries were serialised.
+     */
     Map<String, String> readSet(UUID ownerId, UUID setId);
 
     /** Replaces the full content of an existing set (and re-encrypts it with the current key). */
@@ -110,10 +116,13 @@ public interface KeyVaultDb {
      * current one.
      *
      * <p>The whole sweep runs in one transaction (the caller's transaction is
-     * joined). Rows are locked one at a time and the persistence context is
-     * flushed and cleared every 100 sets to keep memory bounded. If any set
-     * cannot be rotated, the transaction fails and no set is rotated. Callers
-     * that want finer-grained control (or partial progress) should call
+     * joined). Rows are locked one at a time. After each successfully rotated
+     * row the library flushes and detaches exactly that row; it never calls
+     * {@code clear()} and leaves every other managed entity in the caller's
+     * persistence context untouched. A row deleted or moved to another owner
+     * between the id query and the lock is skipped. If any remaining set cannot
+     * be rotated, the transaction fails and no set is rotated. Callers that want
+     * finer-grained control (or partial progress) should call
      * {@link #rotateSet(UUID, UUID)} per set instead.
      *
      * @return the number of sets that were re-encrypted

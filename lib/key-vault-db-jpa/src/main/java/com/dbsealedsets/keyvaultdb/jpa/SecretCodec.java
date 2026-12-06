@@ -32,6 +32,10 @@ import java.util.UUID;
  *     value bytes    UTF-8     only when present = 1
  * </pre>
  *
+ * <p>The decoder also accepts the pre-magic legacy layout ({@code int count},
+ * then {@code writeUTF(key)}, {@code writeBoolean(present)}, optional
+ * {@code writeUTF(value)}) so rows written by earlier versions remain readable.
+ *
  * <p>Encoding validates the documented limits before writing a single byte.
  * Decoding never trusts a stored length: every length is range-checked against
  * the limits and the remaining input before an array is allocated.
@@ -91,43 +95,25 @@ final class SecretCodec {
         if (plain == null || plain.length > KeyVaultLimits.MAX_PLAINTEXT_BYTES) {
             throw unreadable(null);
         }
-        Map<String, String> secrets = new LinkedHashMap<>();
+        Map<String, String> secrets;
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain))) {
-            if (in.readInt() != MAGIC) {
-                throw unreadable(null);
-            }
-            if (in.readUnsignedByte() != FORMAT_VERSION) {
-                throw unreadable(null);
-            }
-            int size = in.readInt();
-            if (size < 0 || size > KeyVaultLimits.MAX_ENTRIES) {
-                throw unreadable(null);
-            }
-            for (int i = 0; i < size; i++) {
-                int keyLength = in.readInt();
-                if (keyLength < 0 || keyLength > KeyVaultLimits.MAX_KEY_BYTES
-                        || keyLength > in.available()) {
+            int first = in.readInt();
+            if (first == MAGIC) {
+                if (in.readUnsignedByte() != FORMAT_VERSION) {
                     throw unreadable(null);
                 }
-                byte[] keyBytes = new byte[keyLength];
-                in.readFully(keyBytes);
-                String key = new String(keyBytes, StandardCharsets.UTF_8);
-
-                int present = in.readUnsignedByte();
-                if (present == 0) {
-                    secrets.put(key, null);
-                } else if (present == 1) {
-                    int valueLength = in.readInt();
-                    if (valueLength < 0 || valueLength > KeyVaultLimits.MAX_VALUE_BYTES
-                            || valueLength > in.available()) {
-                        throw unreadable(null);
-                    }
-                    byte[] valueBytes = new byte[valueLength];
-                    in.readFully(valueBytes);
-                    secrets.put(key, new String(valueBytes, StandardCharsets.UTF_8));
-                } else {
+                int size = in.readInt();
+                if (size < 0 || size > KeyVaultLimits.MAX_ENTRIES) {
                     throw unreadable(null);
                 }
+                secrets = decodeVersion1(in, size);
+            } else {
+                // Legacy fallback: rows written before the magic/version header used
+                // `int count` directly, so accept them to keep old data readable.
+                if (first < 0 || first > KeyVaultLimits.MAX_ENTRIES) {
+                    throw unreadable(null);
+                }
+                secrets = decodeLegacy(in, first);
             }
             if (in.available() != 0) {
                 throw unreadable(null);
@@ -136,6 +122,59 @@ final class SecretCodec {
             throw unreadable(e);
         }
         return Collections.unmodifiableMap(secrets);
+    }
+
+    private static Map<String, String> decodeVersion1(DataInputStream in, int size)
+            throws IOException {
+        Map<String, String> secrets = new LinkedHashMap<>();
+        for (int i = 0; i < size; i++) {
+            int keyLength = in.readInt();
+            if (keyLength < 0 || keyLength > KeyVaultLimits.MAX_KEY_BYTES
+                    || keyLength > in.available()) {
+                throw unreadable(null);
+            }
+            byte[] keyBytes = new byte[keyLength];
+            in.readFully(keyBytes);
+            String key = new String(keyBytes, StandardCharsets.UTF_8);
+
+            int present = in.readUnsignedByte();
+            if (present == 0) {
+                secrets.put(key, null);
+            } else if (present == 1) {
+                int valueLength = in.readInt();
+                if (valueLength < 0 || valueLength > KeyVaultLimits.MAX_VALUE_BYTES
+                        || valueLength > in.available()) {
+                    throw unreadable(null);
+                }
+                byte[] valueBytes = new byte[valueLength];
+                in.readFully(valueBytes);
+                secrets.put(key, new String(valueBytes, StandardCharsets.UTF_8));
+            } else {
+                throw unreadable(null);
+            }
+        }
+        return secrets;
+    }
+
+    private static Map<String, String> decodeLegacy(DataInputStream in, int size)
+            throws IOException {
+        Map<String, String> secrets = new LinkedHashMap<>();
+        for (int i = 0; i < size; i++) {
+            String key = in.readUTF();
+            if (KeyVaultValidation.utf8Length(key) > KeyVaultLimits.MAX_KEY_BYTES) {
+                throw unreadable(null);
+            }
+            if (in.readBoolean()) {
+                String value = in.readUTF();
+                if (KeyVaultValidation.utf8Length(value) > KeyVaultLimits.MAX_VALUE_BYTES) {
+                    throw unreadable(null);
+                }
+                secrets.put(key, value);
+            } else {
+                secrets.put(key, null);
+            }
+        }
+        return secrets;
     }
 
     static byte[] aad(UUID ownerId, UUID setId) {

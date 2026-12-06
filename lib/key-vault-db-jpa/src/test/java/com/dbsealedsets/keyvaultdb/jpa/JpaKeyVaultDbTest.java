@@ -12,6 +12,7 @@ import com.google.crypto.tink.subtle.AesGcmJce;
 import org.h2.jdbcx.JdbcDataSource;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,6 +70,7 @@ class JpaKeyVaultDbTest {
                 KeyVaultNamingStrategy.class.getName());
         configuration.setProperty("hibernate.hbm2ddl.auto", "validate");
         configuration.setProperty("hibernate.show_sql", "false");
+        configuration.setProperty("hibernate.generate_statistics", "true");
         SessionFactory sessionFactory = configuration.buildSessionFactory();
         this.entityManagerFactory = sessionFactory;
 
@@ -230,9 +232,13 @@ class JpaKeyVaultDbTest {
         assertEquals(List.of("n3", "n2", "n1"),
                 names(readWrite(db -> db.listSets(owner))));
 
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.clear();
         List<SecretSetInfo> firstPage = readWrite(db -> db.listSets(owner, 0, 2));
         assertEquals(List.of("n3", "n2"), names(firstPage));
         assertEquals(2, firstPage.size());
+        assertEquals(0L, statistics.getEntityLoadCount(),
+                "metadata listing must not load SecretSetEntity (and therefore not the blob)");
 
         List<SecretSetInfo> secondPage = readWrite(db -> db.listSets(owner, 2, 1));
         assertEquals(List.of("n1"), names(secondPage));
@@ -244,6 +250,27 @@ class JpaKeyVaultDbTest {
                 () -> readWrite(db -> db.listSets(owner, 0, KeyVaultLimits.MAX_PAGE_SIZE + 1)));
         assertCode(KeyVaultErrorCode.VALIDATION,
                 () -> readWrite(db -> db.listSets(owner, -1, 1)));
+    }
+
+    @Test
+    void nameLimitIsByteBased() {
+        UUID owner = UUID.randomUUID();
+
+        String ascii255 = "a".repeat(KeyVaultLimits.MAX_NAME_BYTES);
+        assertEquals(255, ascii255.length());
+        UUID setId = readWrite(db -> db.createSet(owner, ascii255, Map.of("k", "v")));
+        assertTrue(setId != null);
+
+        String ascii256 = "a".repeat(KeyVaultLimits.MAX_NAME_BYTES + 1);
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, ascii256, Map.of())));
+
+        // 128 characters but 256 UTF-8 bytes: rejected even though length() <= 255.
+        String multiByte = "é".repeat(128);
+        assertEquals(128, multiByte.length());
+        assertEquals(256, multiByte.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, multiByte, Map.of())));
     }
 
     @Test
@@ -295,6 +322,24 @@ class JpaKeyVaultDbTest {
         assertEquals(2, storedKeyVersion(set3));
         assertEquals(1, storedKeyVersion(otherSet));
         assertEquals(Map.of("b", "2"), readWrite(db -> db.readSet(owner, set2)));
+    }
+
+    @Test
+    void rotationSweepHandlesMoreThanOneHundredSets() {
+        keyProvider.set(1, PREVIOUS_KEY, null);
+        UUID owner = UUID.randomUUID();
+        readWrite(db -> {
+            for (int i = 0; i < 101; i++) {
+                db.createSet(owner, "n" + i, Map.of("k", "v"));
+            }
+            return null;
+        });
+
+        keyProvider.set(2, CURRENT_KEY, PREVIOUS_KEY);
+        int rotated = readWrite(db -> db.rotateOwnerSets(owner));
+        long remaining = readWrite(db -> db.countSetsNeedingRotation(owner));
+        assertEquals(101, rotated);
+        assertEquals(0L, remaining);
     }
 
     @Test

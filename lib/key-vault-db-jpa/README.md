@@ -16,12 +16,13 @@ JPA/Hibernate implementation of the `key-vault-db-core` API. It stores each secr
 ## How it works
 
 - **Encryption**: Tink `Aead` (AES-256-GCM). The AAD is derived from `ownerId + ":" + setId`, so ciphertext is bound to one owner and one set.
-- **Encoding**: `SecretCodec` uses an explicit versioned format (`0x4B564431`, format version 1, entry count, then length-prefixed UTF-8 keys/values and a presence byte). It validates every limit before writing, and the decoder never allocates from an untrusted length.
+- **Encoding**: `SecretCodec` uses an explicit versioned format (`0x4B564431`, format version 1, entry count, then length-prefixed UTF-8 keys/values and a presence byte). It validates every limit before writing, never allocates from an untrusted length, and still decodes the legacy `writeUTF` layout written before the magic/version header existed.
 - **Persistence**: plain JPA (`EntityManager`, JPQL). No manual `CREATE TABLE` / `SELECT` / `UPDATE` SQL in the Java code.
 - **Owner scoping**: reads and writes use `id + ownerId` predicates applied by the database. Writes take a pessimistic write lock with a bounded timeout on that owner-scoped query, so no lock is ever taken on another owner's row.
+- **Atomic key selection**: each write captures one `(keyVersion, Aead)` snapshot and uses it for both the stored `key_version` and the encryption, so a concurrent key change cannot record a version that did not encrypt the row.
 - **Concurrency and errors**: JPA `OptimisticLockException` (also nested in a `PersistenceException`) maps to `CONFLICT`; other persistence failures map to `TRANSIENT`; decode/decrypt failures map to `UNREADABLE`; missing key versions map to `KEY_VERSION_UNSUPPORTED`; all causes are preserved.
 - **Transactions**: each public method is `@Transactional` with the default `REQUIRED` propagation. When a caller transaction is active the library joins it; otherwise the call starts and commits its own transaction. The library does not force a new transaction per operation, so several calls can be grouped atomically by the caller (and an outer rollback rolls them back).
-- **Key versions**: the row stores `key_version`; reads resolve the matching key through `KeyProvider` (current or previous). `rotateSet` re-encrypts one set atomically; `rotateOwnerSets` sweeps all outdated sets in one transaction (flushing and clearing every 100 sets); `countSetsNeedingRotation` counts without loading blobs.
+- **Key versions**: the row stores `key_version`; reads resolve the matching key through `KeyProvider` (current or previous). `rotateSet` re-encrypts one set atomically; `rotateOwnerSets` sweeps all outdated sets in one transaction, flushing and detaching only the rows it rotated (it never clears the caller's persistence context) and skipping rows deleted mid-sweep; `countSetsNeedingRotation` counts without loading blobs.
 - **Listing**: `listSets` uses a metadata projection (`id`, `name`, `keyVersion`, `createdAt`, `updatedAt`) ordered newest first and never selects `encrypted_blob`. The paged overload is bounded by `KeyVaultLimits.MAX_PAGE_SIZE`.
 
 ## Database schema and Liquibase
@@ -47,4 +48,4 @@ The physical table name is `[schema.]<table-prefix>secret_sets` (validated by `K
 ./mvnw -f lib/key-vault-db-jpa/pom.xml clean test
 ```
 
-The module has **14** tests: 13 in `JpaKeyVaultDbTest` (running against H2 with Liquibase migrations, including validation, paging, rotation and AAD binding) and 1 in `ChangelogNamingTest` (portable identifier validation for the changelog).
+The module has **28** tests: 15 in `JpaKeyVaultDbTest` (running against H2 with Liquibase migrations, including validation, byte-based names, paging, rotation and AAD binding), 9 in `SecretCodecTest` (new and legacy formats plus malformed payloads), 3 in `PersistenceErrorTranslationTest`, and 1 in `ChangelogNamingTest` (portable identifier validation for the changelog).

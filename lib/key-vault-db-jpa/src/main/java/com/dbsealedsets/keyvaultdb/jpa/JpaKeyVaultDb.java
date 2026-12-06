@@ -58,8 +58,6 @@ public class JpaKeyVaultDb implements KeyVaultDb {
             "Secret set cannot be encrypted";
     private static final String CONFLICT =
             "Secret set was modified concurrently";
-    private static final String TRANSIENT_FAILURE =
-            "Secret set operation failed and may be retried";
 
     private static final String SELECT_OWNED =
             "select s from SecretSetEntity s where s.id = :id and s.ownerId = :ownerId";
@@ -89,13 +87,14 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         KeyVaultValidation.requireName(name);
         KeyVaultValidation.requireSecrets(secrets);
 
+        KeySnapshot snapshot = snapshot();
         UUID setId = UuidV7.generate();
         SecretSetEntity entity = new SecretSetEntity();
         entity.setId(setId);
         entity.setOwnerId(ownerId);
         entity.setName(name);
-        entity.setKeyVersion(keyProvider.currentVersion());
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets));
+        entity.setKeyVersion(snapshot.version());
+        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
         persist(entity);
         flush();
         return setId;
@@ -118,9 +117,10 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         KeyVaultValidation.requireSetId(setId);
         KeyVaultValidation.requireSecrets(secrets);
 
+        KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets));
-        entity.setKeyVersion(keyProvider.currentVersion());
+        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setKeyVersion(snapshot.version());
         flush();
     }
 
@@ -132,12 +132,13 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         KeyVaultValidation.requireKey(key);
         KeyVaultValidation.requireValueSize(value);
 
+        KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
         Map<String, String> secrets = new LinkedHashMap<>(
                 decrypt(ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion()));
         secrets.put(key, value);
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets));
-        entity.setKeyVersion(keyProvider.currentVersion());
+        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setKeyVersion(snapshot.version());
         flush();
     }
 
@@ -148,14 +149,15 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         KeyVaultValidation.requireSetId(setId);
         KeyVaultValidation.requireKey(key);
 
+        KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
         Map<String, String> secrets = new LinkedHashMap<>(
                 decrypt(ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion()));
         if (secrets.remove(key) == null) {
             return;
         }
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets));
-        entity.setKeyVersion(keyProvider.currentVersion());
+        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setKeyVersion(snapshot.version());
         flush();
     }
 
@@ -208,21 +210,28 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         KeyVaultValidation.requireOwner(ownerId);
         KeyVaultValidation.requireSetId(setId);
 
-        int currentVersion = keyProvider.currentVersion();
+        KeySnapshot snapshot = snapshot();
         SecretSetEntity entity = lockOwned(ownerId, setId);
-        if (!rotateLocked(ownerId, setId, currentVersion, entity)) {
+        if (!rotateLocked(ownerId, setId, snapshot, entity)) {
             return 0;
         }
         flush();
         return 1;
     }
 
+    /**
+     * Rotates every outdated set of one owner in the caller's transaction.
+     * Each rotated row is flushed and detached individually; this method never
+     * clears the persistence context, so unrelated managed entities survive.
+     * Rows deleted or moved to another owner between the id query and the lock
+     * are skipped instead of aborting the sweep.
+     */
     @Override
     @Transactional
     public int rotateOwnerSets(UUID ownerId) {
         KeyVaultValidation.requireOwner(ownerId);
 
-        int currentVersion = keyProvider.currentVersion();
+        KeySnapshot snapshot = snapshot();
         List<UUID> ids = persistence("Failed to select sets needing rotation", () -> {
             TypedQuery<UUID> query = entityManager.createQuery(
                     "select s.id from SecretSetEntity s"
@@ -230,24 +239,22 @@ public class JpaKeyVaultDb implements KeyVaultDb {
                             + " order by s.createdAt asc, s.id asc",
                     UUID.class);
             query.setParameter("ownerId", ownerId);
-            query.setParameter("currentVersion", currentVersion);
+            query.setParameter("currentVersion", snapshot.version());
             return query.getResultList();
         });
 
         int rotated = 0;
-        int processed = 0;
         for (UUID setId : ids) {
-            SecretSetEntity entity = lockOwned(ownerId, setId);
-            if (rotateLocked(ownerId, setId, currentVersion, entity)) {
+            SecretSetEntity entity = lockOwnedOrNull(ownerId, setId);
+            if (entity == null) {
+                continue;
+            }
+            if (rotateLocked(ownerId, setId, snapshot, entity)) {
+                flush();
+                entityManager.detach(entity);
                 rotated++;
             }
-            processed++;
-            if (processed % 100 == 0) {
-                flush();
-                entityManager.clear();
-            }
         }
-        flush();
         return rotated;
     }
 
@@ -287,6 +294,18 @@ public class JpaKeyVaultDb implements KeyVaultDb {
      * the database, so no lock is ever taken on a row owned by somebody else.
      */
     private SecretSetEntity lockOwned(UUID ownerId, UUID setId) {
+        SecretSetEntity entity = lockOwnedOrNull(ownerId, setId);
+        if (entity == null) {
+            throw notFound();
+        }
+        return entity;
+    }
+
+    /**
+     * Like {@link #lockOwned(UUID, UUID)} but returns {@code null} when the
+     * owner-scoped row no longer exists (deleted or moved since the id query).
+     */
+    private SecretSetEntity lockOwnedOrNull(UUID ownerId, UUID setId) {
         return persistence("Failed to lock secret set", () -> {
             TypedQuery<SecretSetEntity> query = entityManager.createQuery(
                     SELECT_OWNED, SecretSetEntity.class);
@@ -296,26 +315,23 @@ public class JpaKeyVaultDb implements KeyVaultDb {
             query.setHint("jakarta.persistence.lock.timeout",
                     KeyVaultLimits.DEFAULT_LOCK_TIMEOUT_MS);
             List<SecretSetEntity> result = query.getResultList();
-            if (result.isEmpty()) {
-                throw notFound();
-            }
-            return result.get(0);
+            return result.isEmpty() ? null : result.get(0);
         });
     }
 
     /**
      * Re-encrypts the given attached entity when needed. Returns {@code false}
-     * when the entity is already on {@code currentVersion}.
+     * when the entity is already on the snapshot's key version.
      */
-    private boolean rotateLocked(UUID ownerId, UUID setId, int currentVersion,
+    private boolean rotateLocked(UUID ownerId, UUID setId, KeySnapshot snapshot,
                                  SecretSetEntity entity) {
-        if (entity.getKeyVersion() == currentVersion) {
+        if (entity.getKeyVersion() == snapshot.version()) {
             return false;
         }
         Map<String, String> secrets = decrypt(
                 ownerId, setId, entity.getEncryptedBlob(), entity.getKeyVersion());
-        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets));
-        entity.setKeyVersion(currentVersion);
+        entity.setEncryptedBlob(encrypt(ownerId, setId, secrets, snapshot.aead()));
+        entity.setKeyVersion(snapshot.version());
         return true;
     }
 
@@ -370,7 +386,7 @@ public class JpaKeyVaultDb implements KeyVaultDb {
      * Runs one persistence operation, translating JPA failures into stable
      * library errors. A {@link KeyVaultDbException} always passes through.
      */
-    private static <T> T persistence(String message, Supplier<T> operation) {
+    static <T> T persistence(String message, Supplier<T> operation) {
         try {
             return operation.get();
         } catch (KeyVaultDbException e) {
@@ -398,14 +414,23 @@ public class JpaKeyVaultDb implements KeyVaultDb {
         return false;
     }
 
-    private String encrypt(UUID ownerId, UUID setId, Map<String, String> secrets) {
+    /**
+     * Captures the current key version and its AEAD exactly once, so the
+     * version recorded on a row always matches the key that encrypted it.
+     */
+    private KeySnapshot snapshot() {
+        int version = keyProvider.currentVersion();
+        Aead aead = keyProvider.keyFor(version);
+        if (aead == null) {
+            throw new KeyVaultDbException(KeyVaultErrorCode.INTERNAL,
+                    "No encryption key is configured for the current version");
+        }
+        return new KeySnapshot(version, aead);
+    }
+
+    private String encrypt(UUID ownerId, UUID setId, Map<String, String> secrets, Aead aead) {
         byte[] plain = SecretCodec.encode(secrets);
         try {
-            Aead aead = keyProvider.current();
-            if (aead == null) {
-                throw new KeyVaultDbException(KeyVaultErrorCode.INTERNAL,
-                        "No current encryption key is configured");
-            }
             byte[] blob = aead.encrypt(plain, SecretCodec.aad(ownerId, setId));
             return Base64.getEncoder().encodeToString(blob);
         } catch (GeneralSecurityException e) {
@@ -417,6 +442,10 @@ public class JpaKeyVaultDb implements KeyVaultDb {
 
     private Map<String, String> decrypt(UUID ownerId, UUID setId,
                                         String encryptedBlob, int keyVersion) {
+        if (encryptedBlob == null
+                || encryptedBlob.length() > KeyVaultLimits.MAX_BASE64_CHARS) {
+            throw new KeyVaultDbException(KeyVaultErrorCode.UNREADABLE, UNREADABLE);
+        }
         byte[] blob;
         try {
             blob = Base64.getDecoder().decode(encryptedBlob);
@@ -447,5 +476,8 @@ public class JpaKeyVaultDb implements KeyVaultDb {
 
     private static OffsetDateTime toOffsetDateTime(Instant instant) {
         return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
+    }
+
+    private record KeySnapshot(int version, Aead aead) {
     }
 }

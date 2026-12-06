@@ -1,6 +1,7 @@
 package com.dbsealedsets.keyvaultdb.jpa;
 
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
 import com.dbsealedsets.keyvaultdb.KeyVaultTableName;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
@@ -112,7 +113,8 @@ public final class KeyVaultSchemaMigrator {
             kind = "mssql";
         }
         if (!SUPPORTED.contains(kind)) {
-            throw new KeyVaultDbException("Unsupported database kind for Key Vault DB: "
+            throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION,
+                    "Unsupported database kind for Key Vault DB: "
                     + "expected one of postgresql, mariadb, h2, mysql, mssql, oracle");
         }
         return kind;

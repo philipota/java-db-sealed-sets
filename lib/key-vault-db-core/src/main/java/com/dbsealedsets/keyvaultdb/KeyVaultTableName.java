@@ -81,11 +81,11 @@ public class KeyVaultTableName {
             return "";
         }
         if (value == null || value.isEmpty()) {
-            throw new KeyVaultDbException(property
+            throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION, property
                     + " must not be empty; use the default value or a valid SQL identifier");
         }
         if (!IDENTIFIER.matcher(value).matches()) {
-            throw new KeyVaultDbException(property
+            throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION, property
                     + " must match ^[A-Za-z_][A-Za-z0-9_]*$: it must start with a letter or"
                     + " underscore, contain only letters, digits and underscores, and must not"
                     + " contain '.', ';' or whitespace");
@@ -96,7 +96,7 @@ public class KeyVaultTableName {
 
     private static void checkLength(String what, String identifier, int max) {
         if (identifier.length() > max) {
-            throw new KeyVaultDbException(what + " is longer than " + max
+            throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION, what + " is longer than " + max
                     + " characters; shorten quarkus.key-vault-db.table-prefix or"
                     + " quarkus.key-vault-db.schema");
         }

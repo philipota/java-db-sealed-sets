@@ -42,7 +42,9 @@ All public methods are `@Transactional` with `REQUIRED` propagation in the JPA i
 - `readSet` / mutations fail with a stable "not found or access denied" style error (`NOT_FOUND_OR_DENIED`) when the set does not belong to the owner.
 - `listSets` returns metadata only, never secrets; the paged overload is bounded by `KeyVaultLimits.MAX_PAGE_SIZE`.
 - `null`/blank names and keys, and `null` owner/set ids, fail with `VALIDATION`; `null` values are allowed.
+- Names are limited to `MAX_NAME_BYTES` (255) UTF-8 bytes, matching the physical column.
 - Limits in `KeyVaultLimits` are enforced before anything is persisted.
+- `readSet` returns an unmodifiable map.
 - Exception messages are generic. Causes may retain infrastructure details for local logging and must not be shown to end users.
 
 ## Build & tests

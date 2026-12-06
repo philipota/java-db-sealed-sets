@@ -20,7 +20,7 @@ final class KeyVaultValidation {
     private static final String INVALID_OWNER = "Owner id must not be null";
     private static final String INVALID_SET_ID = "Set id must not be null";
     private static final String INVALID_NAME = "Set name must not be null or blank and must be at most "
-            + KeyVaultLimits.MAX_NAME_CHARS + " characters";
+            + KeyVaultLimits.MAX_NAME_BYTES + " UTF-8 bytes";
     private static final String INVALID_KEY = "Secret key must not be null or blank and must be at most "
             + KeyVaultLimits.MAX_KEY_BYTES + " UTF-8 bytes";
     private static final String INVALID_VALUE = "Secret value must be at most "
@@ -47,7 +47,8 @@ final class KeyVaultValidation {
     }
 
     static void requireName(String name) {
-        if (name == null || name.isBlank() || name.length() > KeyVaultLimits.MAX_NAME_CHARS) {
+        if (name == null || name.isBlank()
+                || utf8Length(name) > KeyVaultLimits.MAX_NAME_BYTES) {
             throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION, INVALID_NAME);
         }
     }
