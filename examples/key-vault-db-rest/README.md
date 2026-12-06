@@ -1,3 +1,5 @@
+> **POC skeleton** — demonstration only, not a production application. See [LIMITES.md](../../LIMITES.md) ("Examples — non-goals").
+
 # key-vault-db-rest (example)
 
 Reference Quarkus REST application built on top of the `keyvaultdb` Quarkus extension. It exposes encrypted secret-set CRUD over HTTP, with JWT authentication, audit, rotation, admin endpoints and Swagger UI.
@@ -59,4 +61,4 @@ The application uses the datasource configured by `quarkus.datasource.*`. In dev
 ./mvnw -f examples/key-vault-db-rest/pom.xml clean test
 ```
 
-The module has **138** tests (REST Assured / `@QuarkusTest`) covering auth, CRUD, audit, rotation, rate limiting, metrics, and error contracts.
+The module has **139** tests (REST Assured / `@QuarkusTest`) covering auth, CRUD, audit, rotation, rate limiting, metrics, and error contracts.

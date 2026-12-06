@@ -123,7 +123,7 @@ public class CredentialStore {
 
 - **Encryption**: Tink AES-256-GCM. AAD binds ciphertext to `ownerId + ":" + setId`.
 - **Persistence**: JPA/Hibernate (`JpaKeyVaultDb`) with `@Version` and pessimistic lock for write paths.
-- **Errors**: invalid owner/set access returns a stable "not found or access denied" style error; decryption/key-version issues return stable generic errors.
+- **Errors**: invalid owner/set access returns a stable "not found or access denied" style message. Today the library exposes a single `KeyVaultDbException` type with generic messages; typed error codes are planned in [roadmap item 4](LIBRARY_ROADMAP.md#4-input-limits-and-error-taxonomy-high).
 - **Table**: default `kv_secret_sets` (or `[schema.]<prefix>secret_sets`).
 - **Migrations**: one declarative Liquibase changelog at `classpath:db/keyvaultdb/changelog.yaml`, applied programmatically by `KeyVaultSchemaMigrator`.
 

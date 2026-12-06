@@ -11,19 +11,20 @@ This page is written for someone who has never seen the project. It explains wha
 ## Table of contents
 
 1. [What this project is](#what-this-project-is)
-2. [Modules](#modules)
-3. [Prerequisites](#prerequisites)
-4. [Quick start](#quick-start)
-5. [How the data is organised](#how-the-data-is-organised)
-6. [Architecture](#architecture)
-7. [API endpoints (REST example)](#api-endpoints-rest-example)
-8. [Authentication (ML-DSA-65)](#authentication-ml-dsa-65)
-9. [Master key configuration](#master-key-configuration)
-10. [Supported databases and migrations](#supported-databases-and-migrations)
-11. [Testing](#testing)
-12. [Documentation](#documentation)
-13. [Known limits](#known-limits)
-14. [License](#license)
+2. [Project status](#project-status)
+3. [Modules](#modules)
+4. [Prerequisites](#prerequisites)
+5. [Quick start](#quick-start)
+6. [How the data is organised](#how-the-data-is-organised)
+7. [Architecture](#architecture)
+8. [API endpoints (REST example)](#api-endpoints-rest-example)
+9. [Authentication (ML-DSA-65)](#authentication-ml-dsa-65)
+10. [Master key configuration](#master-key-configuration)
+11. [Supported databases and migrations](#supported-databases-and-migrations)
+12. [Testing](#testing)
+13. [Documentation](#documentation)
+14. [Known limits](#known-limits)
+15. [License](#license)
 
 ## What this project is
 
@@ -33,7 +34,14 @@ Values are encrypted **before** they are written to the database and decrypted *
 
 The reusable library is implemented with **JPA/Hibernate** (`EntityManager`, JPQL, `@Version`) and **Liquibase** migrations. The reference REST application is built with **Java 17** and **Quarkus 3.15.3**.
 
-> In short: *one owner -> many sets; identity = set id; name = label only; plaintext never stored.*
+Only the secret value map is encrypted. The owner id, set name, key version, timestamps and optimistic-lock version are stored as unencrypted metadata.
+
+> In short: *one owner -> many sets; identity = set id; name = label only; secret values are never stored in clear, while the owner id and set name are unencrypted metadata.*
+
+## Project status
+
+- The reusable library (`lib/key-vault-db-core`, `lib/key-vault-db-jpa`, `lib/key-vault-db-quarkus`) targets production use. Its remaining hardening items are tracked in [docs/LIBRARY_ROADMAP.md](docs/LIBRARY_ROADMAP.md).
+- The `examples/*` modules are POC skeletons that demonstrate integration. They are not production applications.
 
 ## Modules
 
@@ -223,6 +231,7 @@ For the DB matrix and local container notes, see [docs/TESTING.md](docs/TESTING.
 ## Documentation
 
 - [Full documentation](docs/FULL_DOCUMENTATION.md)
+- [Library roadmap](docs/LIBRARY_ROADMAP.md)
 - [Integration guide](docs/INTEGRATION.md)
 - [Testing](docs/TESTING.md)
 - [Contributing](CONTRIBUTING.md)
@@ -236,7 +245,7 @@ The documentation site is built with **MkDocs Material** (`mkdocs.yml`).
 
 ## Known limits
 
-This project is not presented as "100% production-ready". See [LIMITES.md](LIMITES.md) for the honest list (baseline/migration constraints, admin tokens minted out of band, no hot PQ key rotation, in-memory pagination in places, rate limiting assumptions, etc.).
+See [LIMITES.md](LIMITES.md) for the two-scope list: the reusable library's constraints and planned hardening, and the example applications' intentional non-goals. Library production-readiness work is tracked in [docs/LIBRARY_ROADMAP.md](docs/LIBRARY_ROADMAP.md).
 
 ## License
 

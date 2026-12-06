@@ -1,3 +1,5 @@
+> **POC skeleton** — demonstration only, not a production application. See [LIMITES.md](../../LIMITES.md) ("Examples — non-goals").
+
 # Key Vault DB — Kotlin sample application
 
 Small standalone Quarkus **Kotlin** application that consumes the Java library

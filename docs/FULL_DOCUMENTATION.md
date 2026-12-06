@@ -9,6 +9,10 @@ title: "Full documentation"
 > This revision was verified against the code: module dependencies, JPA entity and Liquibase changelog, JWT claims, REST routes, configuration keys and test counts.
 > This document describes the **current** implementation (JPA/Hibernate + Liquibase + ML-DSA-65 JWT). It is intentionally honest about limits.
 
+## Scope
+
+The reusable library (`lib/key-vault-db-core`, `lib/key-vault-db-jpa`, `lib/key-vault-db-quarkus`) targets production use; its remaining hardening items are tracked in [LIBRARY_ROADMAP.md](LIBRARY_ROADMAP.md). The `examples/*` modules are POC skeletons that demonstrate integration. They are not production applications, and their missing auth/ops/scale features are non-goals, not library defects. See [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md) for both lists.
+
 ## How to use this document
 
 | If you are... | Read first |
@@ -79,7 +83,7 @@ Owner (UUID)
       -> encrypted JSON-like map {"key":"value", ...}
 ```
 
-The service never stores plaintext secret values in the DB.
+Only the secret value map is encrypted. The `owner_id`, `name`, `key_version`, timestamps and optimistic-lock `version` remain unencrypted metadata in the database.
 
 ---
 
@@ -184,7 +188,7 @@ The REST example manages its own schema with one Liquibase changelog (`classpath
 - Algorithm: AES-256-GCM via Google Tink `Aead`.
 - AAD: derived from `ownerId:setId` (binds ciphertext to owner and set).
 - Payload encoding: stable binary codec (`SecretCodec`) for `Map<String,String>`.
-- Decryption failures / wrong owner / missing set return stable generic errors.
+- Decryption failures, wrong owner and missing set currently surface as the single `KeyVaultDbException` type with a generic message. Typed error codes (`NOT_FOUND_OR_DENIED`, `KEY_VERSION_UNSUPPORTED`, `UNREADABLE`, `VALIDATION`, `CONFLICT`, `TRANSIENT`) are on the roadmap ([item 4](LIBRARY_ROADMAP.md#4-input-limits-and-error-taxonomy-high)).
 
 ### Master keys
 
@@ -362,8 +366,9 @@ See OpenAPI/Swagger for schemas.
 Rotation re-encrypts stored sets from the previous key version to the current key version.
 
 - `needsRotation` means rows still use an older key version.
-- Rotation endpoints exist per owner and globally (admin).
-- Keep the previous master key configured until rotation is complete.
+- The REST example exposes rotation endpoints per owner and globally (admin). It implements rotation by reading each set and calling `KeyVaultDb.updateSet`; lock, decrypt, re-encrypt and `key_version` update are not one library-level transaction.
+- The reusable library does **not** yet expose `rotateSet`/`rotateOwnerSets`. Atomic, concurrency-safe library rotation is [roadmap item 1](LIBRARY_ROADMAP.md#1-atomic-concurrency-safe-rotation-blocker).
+- Keep the previous master key configured until rotation is complete; an older ciphertext can still be read (and replayed) while that key is configured.
 
 ---
 
@@ -454,19 +459,18 @@ Metrics include business/rotation/rate-limit related counters (see code and `/q/
 
 ## 15. Limits and roadmap
 
-See [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md) for the authoritative list. Main items:
+See [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md) for the two-scope list: library constraints and example non-goals.
 
-- No OIDC/JWKS federation.
-- Admin tokens out of band; no hot PQ key rollover.
-- No KMS/HSM adapter shipped.
-- Audit purge destructive (no WORM/signed export).
-- Some pagination/rate-limiting trade-offs.
+Library production-readiness work — atomic rotation, optional schema bootstrap, naming/schema correctness, input limits and typed errors, bounded listing, key lifecycle, packaging and production tests — is tracked in [LIBRARY_ROADMAP.md](LIBRARY_ROADMAP.md).
+
+Example non-goals include no OIDC/JWKS federation, admin tokens minted out of band, no hot PQ key rollover, destructive audit purge without WORM/SIEM, in-memory pagination and fail-open DB-backed rate limiting.
 
 ---
 
 ## 16. Reference
 
 - [README](https://github.com/philipota/java-db-sealed-sets/blob/main/README.md)
+- [Library roadmap](LIBRARY_ROADMAP.md)
 - [Integration](INTEGRATION.md)
 - [Testing](TESTING.md)
 - [Security](https://github.com/philipota/java-db-sealed-sets/blob/main/SECURITY.md)

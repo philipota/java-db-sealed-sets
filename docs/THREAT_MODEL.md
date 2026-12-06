@@ -29,13 +29,13 @@ repository.
 | Threat | Mitigation | Status |
 |---|---|---|
 | Brute force on tokens | Short-lived access tokens with refresh-token rotation; per-token denylist (`jti`); owner `token_version` bump on rotation; DB-backed rate limiting on `/api/*` (fixed window). | Mitigated |
-| Brute force on ciphertext | AES-256-GCM with 256-bit master keys; AAD binding prevents ciphertext reuse/movement. | Mitigated |
+| Brute force on ciphertext | AES-256-GCM with 256-bit master keys; AAD binding prevents moving a ciphertext to another owner/set. It does not prevent replaying an older ciphertext for the same owner/set while the previous key is configured (see residual risk). | Mitigated for confidentiality; replay is residual |
 | Quantum adversary (Grover on AES) | AES-256 retains ~128 bits of post-quantum security; no change required. | Accepted |
 | Quantum adversary (Shor on RSA/ECDSA) | JWTs are signed with **ML-DSA-65 only** (FIPS 204, Bouncy Castle). There is no RSA/EC signature path. | Mitigated (design) |
 | Token replay / reuse | Refresh-token rotation with atomic consumption; reuse revokes the whole owner family, bumps `token_version` and audits `REFRESH_TOKEN_REUSED`. | Mitigated |
 | Token theft (single token) | Per-token `jti` denylist and global admin cutoff (`/api/admin/tokens/...`). | Mitigated |
 | Cross-owner data access | `AuthFilter` requires `sub == {ownerId}` unless admin; SQL/JPQL predicates are scoped by `owner_id`; AAD mismatch fails decryption. | Mitigated |
-| Data tampering in DB | AES-256-GCM authentication tag; AAD `owner:id`; ciphertext binding. | Mitigated |
+| Data tampering in DB | AES-256-GCM authentication tag and AAD `ownerId:setId` protect the encrypted value blob. `owner_id`, `name` and `key_version` are unauthenticated metadata, and an older ciphertext can be replayed while the previous key is configured. | Partially mitigated |
 | Audit tampering | Audit rows are written in the business transaction (fail-closed); retention purge is auditable (`AUDIT_PURGED`). No WORM/signed export. | Partially mitigated |
 | Secret leakage via logs/errors | Generic client messages; stack traces stay in logs with request id; keys and tokens never logged. | Mitigated |
 | Rate-limit bypass / DoS | DB-backed fixed window shared across replicas; fail-open on DB outage (availability over strictness). | Partially mitigated |
@@ -44,6 +44,18 @@ repository.
 | AI-assisted cryptanalysis | LLMs do not accelerate brute force, factor integers or invert AES. Realistic risks are operational. | Not applicable |
 | Social engineering / phishing | Out of scope of this service; rely on organisational controls. | Out of scope |
 | Prompt injection against LLM tooling | Out of scope; the service embeds no LLM. | Out of scope |
+
+## Residual risk: unauthenticated metadata and ciphertext replay
+
+AES-256-GCM with AAD `ownerId:setId` authenticates the **encrypted value blob** and binds it to one owner and one set. It does **not** authenticate the row's `owner_id`, `name` or `key_version` columns, and the library keeps no per-row sequence or anti-replay state.
+
+Consequences of database write access:
+
+- An attacker can change the set `name` (the label) without detection; the value blob still decrypts.
+- An attacker can change `owner_id` or `key_version`, but decryption then uses the wrong AAD or key and fails. The row becomes unreadable rather than forged.
+- An attacker can replace a current ciphertext with an older valid ciphertext for the **same** owner and set, and restore the matching old `key_version`. While the previous key is still configured, the library decrypts and returns the stale secret values. This is a replay, not a confidentiality break: the attacker cannot read or forge values without the keys.
+
+The residual risk is accepted. Mitigations are operational: restrict database write access, retain audit/backup history, complete rotation promptly, retire the previous key as soon as rotation finishes, and treat unexplained `key_version` regressions or stale values as an incident. A future library change could bind metadata into the AAD or add a version/sequence check, but that is not implemented today.
 
 ## Brute force
 

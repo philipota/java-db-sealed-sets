@@ -1,0 +1,188 @@
+---
+title: "Library roadmap"
+---
+
+# Library roadmap — production readiness
+
+This roadmap covers the **reusable library** only: `lib/key-vault-db-core`, `lib/key-vault-db-jpa` and `lib/key-vault-db-quarkus`. The goal is a production-grade embedded library with predictable schema management, bounded operations, a stable error contract and releasable artifacts.
+
+The `examples/*` modules are POC skeletons used to demonstrate integration. They are **out of scope** here; their missing auth/ops/scale features are intentional non-goals documented in [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md).
+
+No roadmap item is fully complete yet. Where an item already has partial coverage, the section says so; the status stays `planned` until the acceptance criteria below are met.
+
+## Summary
+
+| Item | Severity | Status | What it changes |
+|---|---|---|---|
+| 1. Atomic, concurrency-safe rotation | Blocker | planned | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
+| 2. Safe and optional schema bootstrap | High | planned | `schema-management=none\|validate\|migrate`, separate migration credentials, correct startup ordering, lock handling and DDL documentation. |
+| 3. Naming, configuration and schema correctness | High | planned | Compose instead of replacing the application's naming strategy; make prefix/schema consistent and treat schema as a real schema. |
+| 4. Input limits and error taxonomy | High | planned | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
+| 5. Bounded listing and metadata queries | High | planned | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
+| 6. Key identity and lifecycle | High | planned | A key id/fingerprint bound to the version, rejection of identical current/previous keys, and `FileKeyProvider` tests. |
+| 7. Shippable artifact | High/Medium | planned | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
+| 8. Production test suite | High | planned | The failure-mode tests that gate a production release. |
+
+## 1. Atomic, concurrency-safe rotation (Blocker)
+
+**Current state.** The library has no rotation API. The REST example's `KeyRotationService` reads a set and calls `updateSet` per set, so lock, decrypt, re-encrypt and `key_version` update are not one library-level transaction.
+
+**Work.**
+
+- Add `rotateSet(ownerId, setId)` and `rotateOwnerSets(ownerId)` to the library API and JPA implementation.
+- Lock the row (`PESSIMISTIC_WRITE`), decrypt with the old version, re-encrypt with the current key and update `key_version` plus the blob in one transaction.
+- Return a typed result per set and an owner-level summary, including skipped/failed sets.
+- Expose `needsRotation(ownerId)` and version counts without loading blobs.
+- Define behavior when the old key is missing (`KEY_VERSION_UNSUPPORTED`) and when another writer/rotator is active (`CONFLICT`/retry).
+
+**Acceptance criteria.**
+
+- Concurrent rotators and writers on the same set cannot lose an update or leave `key_version` inconsistent with the blob.
+- Rotation is idempotent: re-running it on an up-to-date set skips it.
+- A completed rotation can be read after the previous key is removed.
+- Concurrency tests run against H2 and at least one real database.
+
+## 2. Safe and optional schema bootstrap (High)
+
+**Current state.** `KeyVaultSchemaBootstrap` always applies the Liquibase changelog on `StartupEvent` using the runtime datasource. There is no opt-out, no validation-only mode and no separate DDL credential.
+
+**Work.**
+
+- Add `quarkus.key-vault-db.schema-management=none|validate|migrate` with an explicit documented default (proposal: `migrate` for backward compatibility; `validate` recommended for production).
+- Allow a separate migration datasource/credentials so the runtime user does not need DDL rights.
+- Run migration before Hibernate initializes the entity manager factory, or document and test the guaranteed order.
+- Configure and document Liquibase lock timeout/stale-lock recovery.
+- Document required DDL privileges and the failure modes for each mode.
+
+**Acceptance criteria.**
+
+- `none` performs no DDL and does not acquire a Liquibase lock.
+- `validate` fails fast with a typed error when the schema is missing or out of date.
+- `migrate` still works with the runtime datasource, and with a separate migration datasource when configured.
+- Startup ordering is covered by a test (migration before ORM validation).
+- A deliberately held/stale changelog lock is handled predictably and documented.
+
+## 3. Naming, configuration and schema correctness (High)
+
+**Current state.** The extension contributes a global Hibernate `physical_naming_strategy` for the default persistence unit, replacing any application strategy there. The configured schema is folded into the table identifier (`schema.table`) rather than set as a schema, and prefix/schema are runtime values read independently by the migrator and Hibernate.
+
+**Work.**
+
+- Compose with the application's physical naming strategy (delegate, rewriting only the library's logical table) or remove the need for a global strategy.
+- Make `table-prefix` and `schema` build-time-fixed, or resolve them once and pass exactly the same values to the migrator and the ORM.
+- Implement schema as a real schema identifier via `toPhysicalSchemaName`/catalog handling rather than a dotted table name.
+- Add a test with a non-empty schema.
+
+**Acceptance criteria.**
+
+- An application keeps its own naming strategy for its entities while the library table is still prefixed/schema-qualified.
+- Migrator and Hibernate always target the same physical table.
+- Non-empty-schema tests pass on H2 and PostgreSQL.
+- Misconfiguration fails at build/startup with a clear message.
+
+## 4. Input limits and error taxonomy (High)
+
+**Current state.** The library performs only `Objects.requireNonNull` checks on required arguments (not on every value), has no documented maxima, and reports domain failures through a single `KeyVaultDbException` with a message string. Persistence and optimistic-lock failures are not given stable codes.
+
+**Work.**
+
+- Define and document defaults for: set name (proposal: 255 characters, non-blank), entry key (proposal: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`), value (proposal: 65,536 characters), entries per set (proposal: 1,000) and total encoded payload (proposal: 1 MiB). Values may be configurable, but the effective limits must be documented.
+- Validate before encryption and before hitting database constraints.
+- Introduce typed codes on `KeyVaultDbException`: `NOT_FOUND_OR_DENIED`, `KEY_VERSION_UNSUPPORTED`, `UNREADABLE`, `VALIDATION`, `CONFLICT`, `TRANSIENT`.
+- Map persistence and optimistic-lock failures to `CONFLICT`/`TRANSIENT` without exposing SQL or driver text.
+
+**Acceptance criteria.**
+
+- Each code has a test and is part of the public contract.
+- Oversized/null/blank inputs fail with `VALIDATION` before a database round trip.
+- Optimistic-lock and transient persistence failures map to stable codes.
+- Error messages remain non-sensitive and never contain key material, file paths or SQL detail.
+
+## 5. Bounded listing and metadata queries (High)
+
+**Current state.** `listSets(ownerId)` returns every set for an owner. The only index is on `owner_id`. The REST example filters, sorts and pages in memory.
+
+**Work.**
+
+- Add a paged/cursor listing API and a metadata projection that does not load `encrypted_blob`.
+- Add an `(owner_id, created_at)` index through a Liquibase changeset (and keep names within the 30-character cap).
+- Add a count-by-key-version query for rotation status.
+- Use the paged API in the REST example so the example stops loading all sets per request.
+
+**Acceptance criteria.**
+
+- Listing never returns an unbounded result set.
+- The query plan uses the owner/created-at index.
+- Tests cover empty pages, page boundaries and more sets than one page.
+- Rotation status is computed by count query, not by loading every blob.
+
+## 6. Key identity and lifecycle (High)
+
+**Current state.** A key is identified only by an integer version. There is no fingerprint/key id, identical current/previous key material is not rejected, and `FileKeyProvider` has no dedicated unit tests.
+
+**Work.**
+
+- Bind a non-secret key id/fingerprint to each version; log the current fingerprint at startup without logging key material.
+- Reject identical current and previous keys at startup.
+- Keep `keyFor(version)` behavior explicit for current, previous and unsupported versions.
+- Add `FileKeyProvider` tests for missing files, wrong sizes, valid base64, invalid base64, unreadable paths and duplicate keys.
+
+**Acceptance criteria.**
+
+- Startup exposes a non-secret fingerprint that operators can compare with their key inventory.
+- Identical current/previous keys fail fast.
+- No log line contains raw key bytes or base64 key material.
+- `FileKeyProvider` failure modes are covered by tests.
+
+## 7. Shippable artifact (High/Medium)
+
+**Current state.** The version is `1.0.0-SNAPSHOT`. The build has no sources/javadoc jars, no `Automatic-Module-Name`, no flatten/published parent POMs, no reproducible-build metadata, no dependency-convergence enforcement and no bounded Quarkus range. The extension is only tested on the JVM.
+
+**Work.**
+
+- Publish required parent POMs or flatten them out of the consumer-facing artifacts.
+- Produce sources and javadoc jars.
+- Add `Automatic-Module-Name` to each published jar.
+- Make the build reproducible (`project.build.outputTimestamp`).
+- Enforce dependency convergence and add a bounded, tested Quarkus version range.
+- Record the native-image decision: currently **JVM-only, native not supported or tested**; either add native tests or fail/document native use explicitly.
+
+**Acceptance criteria.**
+
+- A consumer can depend on the artifacts without resolving unpublished parent POMs.
+- Sources/javadoc jars are present and valid.
+- `jar --describe-module` reports a stable module name.
+- Two clean builds produce byte-identical artifacts.
+- Dependency convergence passes and the Quarkus range is documented and tested.
+- Native-image support is either tested or explicitly unsupported in the docs and build metadata.
+
+## 8. Production test suite (High)
+
+**Work.** Add focused tests for the failure modes this roadmap changes:
+
+- AAD/tenant swap: moving a row or reading with another owner fails.
+- Rotation concurrency: simultaneous rotators/writers, idempotent re-run.
+- Oversized, null and blank inputs at every API boundary.
+- Key misconfiguration: missing, wrong-size, invalid base64, duplicate current/previous keys.
+- Non-empty schema and schema upgrade.
+- Liquibase lock contention/stale lock.
+- Typed error codes for each failure mode.
+- Caller-managed transactions: multiple library calls commit/rollback together, and `REQUIRED` joins the caller transaction.
+- Named datasources and a separate migration datasource.
+
+**Acceptance criteria.**
+
+- Every item above has a test that fails on the old behavior.
+- The suite runs in CI on H2 plus at least one real database.
+- No production-release test is skipped or `@Disabled` without a tracked issue.
+- Test names and assertions describe the contract, not the implementation detail.
+
+## Out of scope for the library (belongs to the consuming application)
+
+- HTTP transport, authentication and authorisation.
+- Owner tokens and token lifecycle.
+- Audit logging and retention.
+- Rate limiting and abuse controls.
+- KMS/HSM integration and envelope encryption/per-set DEKs.
+- Backup, TDE, and day-to-day DDL operations in production (beyond optional bootstrap).
+- Business validation of secret names/keys/values beyond the storage-safety limits in item 4.

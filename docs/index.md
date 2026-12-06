@@ -28,7 +28,12 @@ exactly one owner and one set (`ownerId:setId`): copying a row to another owner
 or set makes decryption fail.
 
 > One owner -> many sets. The set id is the identity; the label is only a label.
-> Plaintext is never stored.
+> Secret values are never stored in clear; the owner id and set name are unencrypted metadata.
+
+> **Project status.** The reusable library (`lib/key-vault-db-core`, `lib/key-vault-db-jpa`,
+> `lib/key-vault-db-quarkus`) targets production use; remaining hardening is tracked in
+> [LIBRARY_ROADMAP.md](LIBRARY_ROADMAP.md). The `examples/*` modules are POC skeletons that
+> demonstrate integration; they are not production applications.
 
 ## Features
 
@@ -119,15 +124,16 @@ mssql/oracle on every push/PR.
 
 | Module | Tests |
 |---|---:|
-| `examples/key-vault-db-rest` | 138 |
+| `examples/key-vault-db-rest` | 139 |
 | `lib/key-vault-db-core` | 6 |
-| `lib/key-vault-db-jpa` | 6 |
+| `lib/key-vault-db-jpa` | 7 |
 | `examples/key-vault-db-sample` | 14 |
 | `examples/key-vault-db-sample-kotlin` | 14 |
 
 ## Documentation
 
 - [Full documentation](FULL_DOCUMENTATION.md)
+- [Library roadmap](LIBRARY_ROADMAP.md)
 - [Integration guide](INTEGRATION.md)
 - [Testing](TESTING.md)
 - [Security](https://github.com/philipota/java-db-sealed-sets/blob/main/SECURITY.md)
