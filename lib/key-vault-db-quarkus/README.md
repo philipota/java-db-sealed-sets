@@ -1,10 +1,10 @@
 # key-vault-db-quarkus
 
-Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus application. It exposes `KeyVaultDb` as a CDI bean, loads master keys from files, and applies or validates the Liquibase schema at startup.
+Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus application. It exposes `KeyVaultDb` as a CDI bean, loads master keys from files, and applies or validates the Liquibase schema at runtime init, before Hibernate ORM starts.
 
 **JVM-only status.** The extension is supported and tested on the JVM only. Native image is neither supported nor tested: no native build or native test is part of CI.
 
-**Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaBootstrap` (on `StartupEvent`, using the runtime datasource). The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate migration datasource/credentials and pre-Hibernate ordering are not implemented yet ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
+**Schema management.** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`. `none` performs no DDL, `validate` fails fast with a typed `SCHEMA` error when the changelog has unrun change sets, and `migrate` applies the changelog through `KeyVaultSchemaRecorder` (at runtime init, using the runtime datasource). The recorder runs **before Hibernate ORM initialises its persistence units**, so a fresh database can be migrated and then validated with `quarkus.hibernate-orm.database.generation=validate`. The default is `validate`; production deployments should normally use `none` or `validate` and apply the changelog out of band. `migrate` remains convenient for development and single-instance deployments. A separate migration datasource/credentials is not implemented yet ([roadmap item 2](../../docs/LIBRARY_ROADMAP.md#2-safe-and-optional-schema-bootstrap-high)).
 
 ## What it provides
 
@@ -14,6 +14,7 @@ Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus applicat
 - `KeyVaultDbBuildTimeConfig` — maps the build-time-fixed `quarkus.key-vault-db.table-prefix` and `.schema`.
 - Naming-strategy/schema integration — composes with the application's physical naming strategy and applies the configured table prefix and real schema identifier.
 - A Quarkus build step (`KeyVaultDbProcessor`) that registers the runtime beans for Arc/Jandex.
+- `KeyVaultSchemaRecorder` — a `@Recorder` invoked at `RUNTIME_INIT` that resolves the default `AgroalDataSource` and applies or validates the changelog before Hibernate ORM starts.
 
 The runtime depends on `quarkus-arc`, `quarkus-agroal`, `quarkus-hibernate-orm`, the JPA module (Liquibase) and the core module (Tink). **The JDBC driver is the consuming application's responsibility** (for example `quarkus-jdbc-postgresql`).
 
@@ -100,7 +101,15 @@ A physical naming strategy configured **only in `persistence.xml`** is not visib
 
 **DDL privileges.** Only `migrate` needs DDL rights on the runtime datasource, because migration still uses that connection. With `none` or `validate`, the runtime database user does not need DDL privileges. The extension does not yet support a separate migration datasource or credentials.
 
-**Startup ordering.** Schema management runs on `StartupEvent`, after Hibernate has initialized. It is not yet guaranteed to run before ORM validation; run the changelog out of band (with `none`/`validate`) in production if that ordering matters.
+**Startup ordering.** Schema management now runs before Hibernate ORM initialises, so `quarkus.hibernate-orm.database.generation=validate` works against a fresh database.
+
+`KeyVaultDbProcessor` records `KeyVaultSchemaRecorder.manageSchema` at `RUNTIME_INIT`, consumes `BeanContainerBuildItem` (the Arc container and datasource bean are ready) and produces `JdbcDataSourceSchemaReadyBuildItem`. Hibernate ORM's `startPersistenceUnits` build step consumes every `JdbcDataSourceSchemaReadyBuildItem`, so Quarkus orders it after the migration. This is the same mechanism Quarkus uses for Flyway and Liquibase:
+
+- Flyway: `FlywayProcessor.startActions` (`@Record(RUNTIME_INIT)`, `@Consume(BeanContainerBuildItem.class)`) produces `JdbcDataSourceSchemaReadyBuildItem`.
+- Liquibase: `LiquibaseProcessor.startLiquibase` uses the same annotations and build item.
+- Hibernate ORM 3.15.3: `HibernateOrmProcessor.startPersistenceUnits` declares `List<JdbcDataSourceSchemaReadyBuildItem>` and starts the persistence units.
+
+The examples use `schema-management=migrate` together with `generation=validate`; they would fail at startup with a missing-table validation error if the ordering regressed. The recorder logs exactly one line with the mode and physical table (`Key Vault DB schema management=migrate table=kv_secret_sets`); it never logs key material or SQL. Failures surface as `KeyVaultDbException`: `SCHEMA` for an out-of-date schema in `validate` mode, `TRANSIENT` when migration or datasource resolution fails.
 
 ### Key fingerprints
 

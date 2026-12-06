@@ -15,7 +15,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 | Item | Severity | Status | What it changes |
 |---|---|---|---|
 | 1. Atomic, concurrency-safe rotation | Blocker | in progress | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
-| 2. Safe and optional schema bootstrap | High | in progress | `schema-management=none\|validate\|migrate`, separate migration credentials, correct startup ordering, lock handling and DDL documentation. |
+| 2. Safe and optional schema bootstrap | High | in progress | `schema-management=none\|validate\|migrate`, pre-Hibernate startup ordering, separate migration credentials, lock handling and DDL documentation. |
 | 3. Naming, configuration and schema correctness | High | in progress | Compose instead of replacing the application's naming strategy; make prefix/schema build-time-fixed and treat schema as a real schema. |
 | 4. Input limits and error taxonomy | High | in progress | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
 | 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
@@ -44,13 +44,13 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 2. Safe and optional schema bootstrap (High)
 
-**Current state (in progress).** `quarkus.key-vault-db.schema-management` now selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Still missing: a separate migration datasource/credentials, guaranteed pre-Hibernate ordering, and real-database lock/stale-lock tests.
+**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. Still missing: a separate migration datasource/credentials, explicit schema pre-existence/preflight handling, and real-database lock/stale-lock tests.
 
 **Work.**
 
 - Add `quarkus.key-vault-db.schema-management=none|validate|migrate` with an explicit documented default (proposal: `migrate` for backward compatibility; `validate` recommended for production).
 - Allow a separate migration datasource/credentials so the runtime user does not need DDL rights.
-- Run migration before Hibernate initializes the entity manager factory, or document and test the guaranteed order.
+- ~~Run migration before Hibernate initializes the entity manager factory, or document and test the guaranteed order.~~ Done: a `RUNTIME_INIT` recorder produces `JdbcDataSourceSchemaReadyBuildItem`, which Hibernate ORM consumes before starting persistence units; the examples test `generation=validate` on a fresh database.
 - Configure and document Liquibase lock timeout/stale-lock recovery.
 - Document required DDL privileges and the failure modes for each mode.
 
@@ -59,7 +59,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 - `none` performs no DDL and does not acquire a Liquibase lock.
 - `validate` fails fast with a typed error when the schema is missing or out of date.
 - `migrate` still works with the runtime datasource, and with a separate migration datasource when configured.
-- Startup ordering is covered by a test (migration before ORM validation).
+- Startup ordering is covered by a test (migration before ORM validation). *Covered by the sample, Kotlin sample and REST example suites, which run `schema-management=migrate` with `quarkus.hibernate-orm.database.generation=validate`.*
 - A deliberately held/stale changelog lock is handled predictably and documented.
 
 ## 3. Naming, configuration and schema correctness (High)
