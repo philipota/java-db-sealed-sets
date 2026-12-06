@@ -7,6 +7,7 @@ import io.agroal.api.AgroalDataSource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -30,12 +31,27 @@ class KeyVaultDbPrefixTest {
     @Inject
     AgroalDataSource dataSource;
 
+    private UUID owner;
+    private UUID setId;
+
+    @AfterEach
+    void cleanup() {
+        if (setId == null) {
+            return;
+        }
+        try {
+            db.deleteSet(owner, setId);
+        } catch (Exception ignored) {
+            // Best effort: a failed assertion must still be the reported failure.
+        }
+    }
+
     @Test
     void storesDataInTheConfiguredPrefixedTable() throws Exception {
         assertEquals("demo_secret_sets", tableName.table());
 
-        UUID owner = UuidV7.generate();
-        UUID setId = db.createSet(owner, "custom-prefix", Map.of("token", "abc"));
+        owner = UuidV7.generate();
+        setId = db.createSet(owner, "custom-prefix", Map.of("token", "abc"));
 
         assertEquals(Map.of("token", "abc"), db.readSet(owner, setId));
         assertEquals(1, countRows(setId, owner),

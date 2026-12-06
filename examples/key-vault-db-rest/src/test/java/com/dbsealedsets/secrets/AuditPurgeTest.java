@@ -1,8 +1,10 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -14,21 +16,28 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.startsWith;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class AuditPurgeTest {
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
     private static final String PURGE = "/api/admin/audit";
 
     @Inject SecretSetService svc;
 
-    private final UUID owner = UuidV7.generate();
+    private UUID admin;
+    private UUID owner;
+
+    @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+        owner = UuidV7.generate();
+    }
 
     @AfterEach
     void cleanup() {
         try { svc.deleteAllSets(owner); } catch (Exception ignored) {}
     }
 
-    private String adminToken() { return TestJwtUtil.adminToken(ADMIN); }
+    private String adminToken() { return TestJwtUtil.adminToken(admin); }
 
     /** Produces a real audit row (CREATE_SET) through the public API. */
     private void createAuditRow() {
@@ -58,7 +67,7 @@ public class AuditPurgeTest {
             .then().statusCode(200)
             .body("items.size()", greaterThan(0))
             .body("items[0].action", equalTo("AUDIT_PURGED"))
-            .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
+            .body("items[0].actorOwnerId", equalTo(admin.toString()))
             .body("items[0].targetOwnerId", equalTo(AuditActorContext.ZERO.toString()))
             .body("items[0].detail", startsWith("deleted="));
     }

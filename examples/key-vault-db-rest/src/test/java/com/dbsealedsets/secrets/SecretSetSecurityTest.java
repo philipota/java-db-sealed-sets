@@ -1,6 +1,7 @@
 package com.dbsealedsets.secrets;
 import com.dbsealedsets.keyvaultdb.jpa.SecretSetEntity;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class SecretSetSecurityTest {
     @Inject SecretSetService svc;

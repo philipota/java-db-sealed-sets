@@ -3,6 +3,7 @@ package com.dbsealedsets.secrets;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -22,13 +23,21 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class TokenRevocationTest {
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
-    private static final UUID USER = UUID.fromString("44444444-5555-6666-7777-888888888888");
     private static final String BASE = "/api/admin/owners";
 
     @Inject OwnerRepository owners;
+
+    private UUID admin;
+    private UUID user;
+
+    @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+        user = UuidV7.generate();
+    }
 
     @BeforeEach
     @AfterEach
@@ -37,11 +46,11 @@ public class TokenRevocationTest {
         owners.deleteAll();
     }
 
-    private static String adminToken() {
-        return TestJwtUtil.adminToken(ADMIN);
+    private String adminToken() {
+        return TestJwtUtil.adminToken(admin);
     }
 
-    private static Response createOwnerResponse() {
+    private Response createOwnerResponse() {
         return given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .when().post(BASE)
@@ -49,7 +58,7 @@ public class TokenRevocationTest {
                 .extract().response();
     }
 
-    private static String issueToken(String ownerId) {
+    private String issueToken(String ownerId) {
         return given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .when().post(BASE + "/" + ownerId + "/token")
@@ -57,7 +66,7 @@ public class TokenRevocationTest {
                 .extract().path("token");
     }
 
-    private static String rotateToken(String ownerId) {
+    private String rotateToken(String ownerId) {
         return given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .when().post(BASE + "/" + ownerId + "/token/rotate")
@@ -140,7 +149,7 @@ public class TokenRevocationTest {
     void adminTokenIsNotAffectedByOwnerTokenVersion() {
         // This admin subject has no owner row and the token carries a bogus version:
         // admin tokens must bypass the owner token-version check entirely.
-        String adminWithVersion = TestJwtUtil.token(ADMIN, java.util.List.of("admin"),
+        String adminWithVersion = TestJwtUtil.token(admin, java.util.List.of("admin"),
                 java.time.Instant.now(), java.time.Instant.now().plusSeconds(600),
                 99, java.util.UUID.randomUUID().toString());
 
@@ -167,7 +176,7 @@ public class TokenRevocationTest {
                 .when().post(BASE + "/" + ownerId + "/token/rotate")
                 .then().statusCode(403);
 
-        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(USER))
+        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(user))
                 .contentType("application/json")
                 .when().post(BASE + "/" + ownerId + "/token/rotate")
                 .then().statusCode(403);
@@ -177,8 +186,8 @@ public class TokenRevocationTest {
     void legacyTokenWithoutVersionClaimRemainsAccepted() {
         // Pre-rotation tokens had no "tv" claim; they must keep working even when no
         // owner row exists for their subject.
-        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(USER))
-                .when().get("/api/owners/" + USER + "/secret-sets")
+        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(user))
+                .when().get("/api/owners/" + user + "/secret-sets")
                 .then().statusCode(200);
     }
 }

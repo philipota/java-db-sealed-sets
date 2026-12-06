@@ -49,6 +49,11 @@ final class TestDatabase {
     private final String jdbcUrl;
     private final String username;
     private final String password;
+    /**
+     * This test's data space: the unique prefix names a distinct physical table.
+     * It is portable to every supported database, including Oracle, where a
+     * schema is a user and therefore cannot be used for cheap per-test isolation.
+     */
     private final String uniquePrefix;
     private final String previousNamingPrefix;
 

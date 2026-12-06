@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.crypto.tink.Aead;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Reads a set encrypted with v(n-1), rotates it, then reads it back with v(n). */
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class CryptoRotationTest {
     @Inject com.dbsealedsets.keyvaultdb.KeyProvider tink;

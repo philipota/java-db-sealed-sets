@@ -16,6 +16,31 @@ This page documents how to run tests for the library and the examples, and the d
 | Test Kotlin sample | `./mvnw -f examples/key-vault-db-sample-kotlin/pom.xml clean test` |
 | Build docs locally | `pip install -r requirements-docs.txt && mkdocs build --strict` |
 
+## Test isolation
+
+The suites are **order-independent** and do not share mutable data between
+tests:
+
+- **One database container per CI leg.** The scripts and CI start (or receive)
+  a single container for the selected database and run every suite of that leg
+  against it.
+- **REST example: each test gets its own data space.** `DbResetExtension` runs
+  before every `@QuarkusTest` method and truncates the application tables and
+  the physical key-vault table (`<table-prefix>secret_sets`, default
+  `kv_secret_sets`) with portable `TRUNCATE TABLE` statements. A table that does
+  not exist yet is skipped; any other SQL error fails the test.
+- **Library JPA suite: a unique table prefix per test.** Every test creates its
+  own physical table (for example `tabcde_secret_sets`) and drops it afterwards.
+  The prefix is the per-test data space and is portable to Oracle as well, where
+  a schema is a user rather than a cheap per-test namespace.
+- **Samples: unique owners per test.** The Java and Kotlin sample tests use fresh
+  owner UUIDs and remove the rows they create, so they neither see nor leave data
+  behind for another test.
+
+JUnit parallel execution is deliberately **not** enabled: Quarkus tests share
+one application instance, and the guarantee is order independence, not
+concurrent threads.
+
 ## Verified test counts (this workspace)
 
 Counts come from Surefire reports and are **per database**: the default H2 build

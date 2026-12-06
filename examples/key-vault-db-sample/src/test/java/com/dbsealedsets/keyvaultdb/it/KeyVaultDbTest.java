@@ -8,6 +8,7 @@ import com.dbsealedsets.keyvaultdb.UuidV7;
 import io.agroal.api.AgroalDataSource;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -44,6 +45,28 @@ class KeyVaultDbTest {
     @Inject
     AgroalDataSource dataSource;
 
+    private final List<UUID> createdOwners = new ArrayList<>();
+
+    /** A fresh owner per test method; its rows are removed in {@link #deleteCreatedSets()}. */
+    private UUID newOwner() {
+        UUID owner = UuidV7.generate();
+        createdOwners.add(owner);
+        return owner;
+    }
+
+    @AfterEach
+    void deleteCreatedSets() {
+        for (UUID owner : createdOwners) {
+            try {
+                for (SecretSetInfo info : listAll(owner)) {
+                    db.deleteSet(owner, info.id());
+                }
+            } catch (Exception ignored) {
+                // Best effort: a failed assertion must still be the reported failure.
+            }
+        }
+    }
+
     @Test
     void createsConfiguredTableWithPortableColumnTypes() throws SQLException {
         assertTrue(tableExists("kv_secret_sets"),
@@ -67,7 +90,7 @@ class KeyVaultDbTest {
 
     @Test
     void createsAndReadsEncryptedSet() {
-        UUID owner = UuidV7.generate();
+        UUID owner = newOwner();
         Map<String, String> secrets = Map.of("user", "alice", "password", "s3cr3t");
 
         UUID setId = db.createSet(owner, "db-password", secrets);
@@ -85,7 +108,7 @@ class KeyVaultDbTest {
 
     @Test
     void anotherOwnerCannotReadOrModify() {
-        UUID owner = UuidV7.generate();
+        UUID owner = newOwner();
         UUID other = UuidV7.generate();
         UUID setId = db.createSet(owner, "owner-only", Map.of("key", "value"));
 
@@ -99,7 +122,7 @@ class KeyVaultDbTest {
 
     @Test
     void updatesEntriesAndWholeSet() {
-        UUID owner = UuidV7.generate();
+        UUID owner = newOwner();
         UUID setId = db.createSet(owner, "mutable", Map.of("a", "1", "b", "2"));
 
         db.updateEntry(owner, setId, "a", "3");
@@ -117,7 +140,7 @@ class KeyVaultDbTest {
 
     @Test
     void concurrentEntryUpdatesDoNotLoseChanges() throws Exception {
-        UUID owner = UuidV7.generate();
+        UUID owner = newOwner();
         UUID setId = db.createSet(owner, "concurrent", Map.of("base", "0"));
 
         int workers = 5;
@@ -155,7 +178,7 @@ class KeyVaultDbTest {
 
     @Test
     void deletesSet() {
-        UUID owner = UuidV7.generate();
+        UUID owner = newOwner();
         UUID setId = db.createSet(owner, "temporary", Map.of("k", "v"));
 
         db.deleteSet(owner, setId);
@@ -166,7 +189,7 @@ class KeyVaultDbTest {
 
     @Test
     void applicationCodeCanInjectTheApi() {
-        UUID owner = UuidV7.generate();
+        UUID owner = newOwner();
         assertEquals(Map.of("token", "abc"), app.storeAndRead(owner, "from-app", Map.of("token", "abc")));
     }
 

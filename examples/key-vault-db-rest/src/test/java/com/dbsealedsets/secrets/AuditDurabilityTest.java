@@ -1,6 +1,7 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import jakarta.transaction.Status;
 import jakarta.transaction.UserTransaction;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * Fail-closed audit policy: the audit row is written by the business transaction itself.
  * An audit failure must propagate and doom that transaction; it must never be swallowed.
  */
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class AuditDurabilityTest {
     @Inject SecretSetService svc;

@@ -7,6 +7,7 @@ import io.agroal.api.AgroalDataSource
 import io.quarkus.test.junit.QuarkusTest
 import io.quarkus.test.junit.TestProfile
 import jakarta.inject.Inject
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -24,12 +25,24 @@ class KeyVaultDbPrefixTest {
     @Inject
     lateinit var dataSource: AgroalDataSource
 
+    private var owner: UUID? = null
+    private var setId: UUID? = null
+
+    @AfterEach
+    fun cleanup() {
+        val currentOwner = owner ?: return
+        val currentSet = setId ?: return
+        runCatching { db.deleteSet(currentOwner, currentSet) }
+    }
+
     @Test
     fun storesDataInTheConfiguredPrefixedTable() {
         assertEquals("demo_secret_sets", tableName.table())
 
         val owner = UuidV7.generate()
         val setId = db.createSet(owner, "custom-prefix", mapOf("token" to "abc"))
+        this.owner = owner
+        this.setId = setId
 
         assertEquals(mapOf("token" to "abc"), db.readSet(owner, setId))
         assertEquals(1, countRows(setId, owner),

@@ -32,5 +32,6 @@ class MigrationDatasourceTest {
         UUID setId = db.createSet(owner, "named-migration", secrets);
 
         assertEquals(secrets, db.readSet(owner, setId));
+        db.deleteSet(owner, setId);
     }
 }

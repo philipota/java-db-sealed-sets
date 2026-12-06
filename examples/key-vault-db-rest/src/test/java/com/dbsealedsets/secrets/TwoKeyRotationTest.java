@@ -4,6 +4,7 @@ import com.dbsealedsets.keyvaultdb.jpa.SecretSetEntity;
 import com.google.crypto.tink.Aead;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The configured current version (v2) is used on writes, not a hard-coded 1. */
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class TwoKeyRotationTest {
     @Inject SecretSetService svc;

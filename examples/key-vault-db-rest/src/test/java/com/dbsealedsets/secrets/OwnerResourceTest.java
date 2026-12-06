@@ -1,6 +1,7 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -19,13 +20,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class OwnerResourceTest {
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
-    private static final UUID USER = UUID.fromString("44444444-5555-6666-7777-888888888888");
     private static final String BASE = "/api/admin/owners";
 
     @Inject OwnerRepository owners;
+
+    private UUID admin;
+    private UUID user;
+
+    @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+        user = UuidV7.generate();
+    }
 
     /** Only these two test classes create owner rows; start each test from an empty table. */
     @BeforeEach
@@ -35,11 +44,11 @@ public class OwnerResourceTest {
         owners.deleteAll();
     }
 
-    private static String adminToken() {
-        return TestJwtUtil.adminToken(ADMIN);
+    private String adminToken() {
+        return TestJwtUtil.adminToken(admin);
     }
 
-    private static Response createOwnerResponse() {
+    private Response createOwnerResponse() {
         return given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .when().post(BASE)
@@ -47,7 +56,7 @@ public class OwnerResourceTest {
                 .extract().response();
     }
 
-    private static String createOwner() {
+    private String createOwner() {
         return createOwnerResponse().path("ownerId");
     }
 
@@ -70,7 +79,7 @@ public class OwnerResourceTest {
                 .when().get("/api/admin/audit")
                 .then().statusCode(200)
                 .body("items.size()", greaterThan(0))
-                .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
+                .body("items[0].actorOwnerId", equalTo(admin.toString()))
                 .body("items[0].targetOwnerId", equalTo(ownerId));
     }
 
@@ -145,7 +154,7 @@ public class OwnerResourceTest {
 
     @Test
     void nonAdminCannotCreateOrListOwners() {
-        String userToken = TestJwtUtil.tokenFor(USER);
+        String userToken = TestJwtUtil.tokenFor(user);
         given().header("Authorization", "Bearer " + userToken)
                 .contentType("application/json")
                 .when().post(BASE)
@@ -190,7 +199,7 @@ public class OwnerResourceTest {
                 .then().statusCode(200)
                 .body("items.size()", greaterThan(0))
                 .body("items[0].action", equalTo("OWNER_TOKEN_ISSUED"))
-                .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
+                .body("items[0].actorOwnerId", equalTo(admin.toString()))
                 .body("items[0].targetOwnerId", equalTo(ownerId));
 
         String missingOwner = UUID.randomUUID().toString();

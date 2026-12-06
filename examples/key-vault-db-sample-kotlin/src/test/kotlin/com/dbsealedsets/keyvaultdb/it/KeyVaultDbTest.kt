@@ -8,6 +8,7 @@ import com.dbsealedsets.keyvaultdb.UuidV7
 import io.agroal.api.AgroalDataSource
 import io.quarkus.test.junit.QuarkusTest
 import jakarta.inject.Inject
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -34,6 +35,24 @@ class KeyVaultDbTest {
     @Inject
     lateinit var dataSource: AgroalDataSource
 
+    private val createdOwners = mutableListOf<UUID>()
+
+    /** A fresh owner per test method; its rows are removed in [deleteCreatedSets]. */
+    private fun newOwner(): UUID {
+        val owner = UuidV7.generate()
+        createdOwners.add(owner)
+        return owner
+    }
+
+    @AfterEach
+    fun deleteCreatedSets() {
+        for (owner in createdOwners) {
+            runCatching {
+                for (info in listAll(owner)) db.deleteSet(owner, info.id())
+            }
+        }
+    }
+
     @Test
     fun createsConfiguredTableWithPortableColumnTypes() {
         assertTrue(tableExists("kv_secret_sets"),
@@ -57,7 +76,7 @@ class KeyVaultDbTest {
 
     @Test
     fun createsAndReadsEncryptedSet() {
-        val owner = UuidV7.generate()
+        val owner = newOwner()
         val secrets = mapOf("user" to "alice", "password" to "s3cr3t")
 
         val setId = db.createSet(owner, "db-password", secrets)
@@ -75,7 +94,7 @@ class KeyVaultDbTest {
 
     @Test
     fun anotherOwnerCannotReadOrModify() {
-        val owner = UuidV7.generate()
+        val owner = newOwner()
         val other = UuidV7.generate()
         val setId = db.createSet(owner, "owner-only", mapOf("key" to "value"))
 
@@ -89,7 +108,7 @@ class KeyVaultDbTest {
 
     @Test
     fun updatesEntriesAndWholeSet() {
-        val owner = UuidV7.generate()
+        val owner = newOwner()
         val setId = db.createSet(owner, "mutable", mapOf("a" to "1", "b" to "2"))
 
         db.updateEntry(owner, setId, "a", "3")
@@ -107,7 +126,7 @@ class KeyVaultDbTest {
 
     @Test
     fun concurrentEntryUpdatesDoNotLoseChanges() {
-        val owner = UuidV7.generate()
+        val owner = newOwner()
         val setId = db.createSet(owner, "concurrent", mapOf("base" to "0"))
 
         val workers = 5
@@ -145,7 +164,7 @@ class KeyVaultDbTest {
 
     @Test
     fun deletesSet() {
-        val owner = UuidV7.generate()
+        val owner = newOwner()
         val setId = db.createSet(owner, "temporary", mapOf("k" to "v"))
 
         db.deleteSet(owner, setId)
@@ -156,7 +175,7 @@ class KeyVaultDbTest {
 
     @Test
     fun applicationCodeCanInjectTheApi() {
-        val owner = UuidV7.generate()
+        val owner = newOwner()
         assertEquals(mapOf("token" to "abc"), app.storeAndRead(owner, "from-app", mapOf("token" to "abc")))
     }
 

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -34,16 +35,23 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class RefreshTokenTest {
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
     private static final String BASE = "/api/admin/owners";
     private static final String REFRESH = "/api/auth/refresh";
+
+    private UUID admin;
 
     @Inject OwnerRepository owners;
     @Inject OwnerRefreshTokenRepository refreshTokens;
     @Inject RevokedTokenRepository revokedTokens;
     @Inject TokenRevocationStateRepository revocationStates;
+
+    @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+    }
 
     @BeforeEach
     @AfterEach
@@ -55,11 +63,11 @@ public class RefreshTokenTest {
         revocationStates.deleteAll();
     }
 
-    private static String adminToken() {
-        return TestJwtUtil.adminToken(ADMIN);
+    private String adminToken() {
+        return TestJwtUtil.adminToken(admin);
     }
 
-    private static Response createOwner() {
+    private Response createOwner() {
         return given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .when().post(BASE)

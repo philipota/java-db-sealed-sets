@@ -1,9 +1,11 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
@@ -12,10 +14,17 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class AuthErrorTest {
-    private static final UUID OWNER = UUID.fromString("33333333-4444-5555-6666-777777777777");
-    private static final UUID OTHER = UUID.fromString("88888888-9999-aaaa-bbbb-cccccccccccc");
+    private UUID owner;
+    private UUID other;
+
+    @BeforeEach
+    void freshIds() {
+        owner = UuidV7.generate();
+        other = UuidV7.generate();
+    }
 
     @Test
     void noTokenGetsFullApiErrorContract() {
@@ -23,7 +32,7 @@ public class AuthErrorTest {
         // AuthFilter, which fail-closes on a null principal with a complete ApiError
         // (requestId, security headers, Bearer challenge and AUTH_FAILED audit).
         io.restassured.response.Response response = given()
-                .when().get("/api/owners/" + OWNER + "/secret-sets")
+                .when().get("/api/owners/" + owner + "/secret-sets")
                 .then().statusCode(401)
                 .contentType(containsString("application/json"))
                 .header("WWW-Authenticate", equalTo("Bearer"))
@@ -51,7 +60,7 @@ public class AuthErrorTest {
         String requestId = "req-unauthorized-1";
         given().header("X-Request-Id", requestId)
                 .header("Authorization", "Bearer " + TestJwtUtil.tokenWithNonUuidSubject())
-                .when().get("/api/owners/" + OWNER + "/secret-sets")
+                .when().get("/api/owners/" + owner + "/secret-sets")
                 .then().statusCode(401)
                 .contentType(containsString("application/json"))
                 .header("WWW-Authenticate", equalTo("Bearer"))
@@ -62,29 +71,29 @@ public class AuthErrorTest {
 
     @Test
     void invalidSignatureGetsFullApiErrorContract() {
-        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.badSignatureToken(OWNER), "signature");
+        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.badSignatureToken(owner), "signature");
     }
 
     @Test
     void expiredTokenGetsFullApiErrorContract() {
-        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.expiredToken(OWNER), "expired");
+        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.expiredToken(owner), "expired");
     }
 
     @Test
     void wrongIssuerGetsFullApiErrorContract() {
-        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.wrongIssuerToken(OWNER), "issuer");
+        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.wrongIssuerToken(owner), "issuer");
     }
 
     @Test
     void wrongAudienceGetsFullApiErrorContract() {
-        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.wrongAudienceToken(OWNER), "audience");
+        assertInvalidJwtGetsApiErrorContract(TestJwtUtil.wrongAudienceToken(owner), "audience");
     }
 
     private void assertInvalidJwtGetsApiErrorContract(String token, String forbiddenReason) {
         long before = authFailedCount();
         io.restassured.response.Response response = given()
                 .header("Authorization", "Bearer " + token)
-                .when().get("/api/owners/" + OWNER + "/secret-sets")
+                .when().get("/api/owners/" + owner + "/secret-sets")
                 .then().statusCode(401)
                 .contentType(containsString("application/json"))
                 .header("WWW-Authenticate", equalTo("Bearer"))
@@ -128,7 +137,7 @@ public class AuthErrorTest {
     }
 
     private long authFailedCount() {
-        Number total = given().header("Authorization", "Bearer " + TestJwtUtil.adminToken(OWNER))
+        Number total = given().header("Authorization", "Bearer " + TestJwtUtil.adminToken(owner))
                 .when().get("/api/admin/audit?action=AUTH_FAILED&size=1")
                 .then().statusCode(200).extract().path("total");
         return total == null ? 0L : total.longValue();
@@ -142,8 +151,8 @@ public class AuthErrorTest {
     void crossOwnerForbiddenHasSameRequestIdEverywhere() {
         String requestId = "req-forbidden-2";
         given().header("X-Request-Id", requestId)
-                .header("Authorization", "Bearer " + TestJwtUtil.tokenFor(OWNER))
-                .when().get("/api/owners/" + OTHER + "/secret-sets")
+                .header("Authorization", "Bearer " + TestJwtUtil.tokenFor(owner))
+                .when().get("/api/owners/" + other + "/secret-sets")
                 .then().statusCode(403)
                 .contentType(containsString("application/json"))
                 .header("X-Request-Id", equalTo(requestId))
@@ -156,8 +165,8 @@ public class AuthErrorTest {
     void notFoundUsesApiErrorAndRequestId() {
         String requestId = "req-not-found-3";
         given().header("X-Request-Id", requestId)
-                .header("Authorization", "Bearer " + TestJwtUtil.tokenFor(OWNER))
-                .when().get("/api/owners/" + OWNER + "/secret-sets/" + UUID.randomUUID())
+                .header("Authorization", "Bearer " + TestJwtUtil.tokenFor(owner))
+                .when().get("/api/owners/" + owner + "/secret-sets/" + UUID.randomUUID())
                 .then().statusCode(404)
                 .contentType(containsString("application/json"))
                 .header("X-Request-Id", equalTo(requestId))
@@ -168,8 +177,8 @@ public class AuthErrorTest {
     @Test
     void securityHeadersArePresent() {
         // /q/openapi is served by a Vert.x route, outside the JAX-RS response filter chain.
-        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(OWNER))
-                .when().get("/api/owners/" + OWNER + "/secret-sets")
+        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(owner))
+                .when().get("/api/owners/" + owner + "/secret-sets")
                 .then().statusCode(200)
                 .header("X-Content-Type-Options", equalTo("nosniff"))
                 .header("X-Frame-Options", equalTo("DENY"))
@@ -184,8 +193,8 @@ public class AuthErrorTest {
     void oversizedRequestIdIsReplacedByUuid() {
         String tooLong = "x".repeat(65);
         String returned = given().header("X-Request-Id", tooLong)
-                .header("Authorization", "Bearer " + TestJwtUtil.tokenFor(OWNER))
-                .when().get("/api/owners/" + OWNER + "/secret-sets")
+                .header("Authorization", "Bearer " + TestJwtUtil.tokenFor(owner))
+                .when().get("/api/owners/" + owner + "/secret-sets")
                 .then().statusCode(200)
                 .extract().header("X-Request-Id");
         assertNotEquals(tooLong, returned);

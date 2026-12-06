@@ -1,7 +1,9 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import io.quarkus.test.junit.TestProfile;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -10,16 +12,23 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 @TestProfile(RateLimitTestProfile.class)
 public class RateLimitTest {
 
-    private static final UUID ADMIN = UuidV7.generate();
-    private static final UUID OTHER = UuidV7.generate();
+    private UUID admin;
+    private UUID other;
+
+    @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+        other = UuidV7.generate();
+    }
 
     @Test
     void firstTwoRequestsSucceedThirdIsRateLimited() {
-        String token = TestJwtUtil.adminToken(ADMIN);
+        String token = TestJwtUtil.adminToken(admin);
         given().header("Authorization", "Bearer " + token)
                 .when().get("/api/admin/audit")
                 .then().statusCode(200);
@@ -35,7 +44,7 @@ public class RateLimitTest {
 
     @Test
     void differentSubjectIsNotLimited() {
-        String token = TestJwtUtil.adminToken(OTHER);
+        String token = TestJwtUtil.adminToken(other);
         given().header("Authorization", "Bearer " + token)
                 .when().get("/api/admin/audit")
                 .then().statusCode(200);

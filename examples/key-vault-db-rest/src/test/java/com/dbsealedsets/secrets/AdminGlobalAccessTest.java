@@ -1,6 +1,7 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import org.junit.jupiter.api.AfterEach;
@@ -14,12 +15,19 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class AdminGlobalAccessTest {
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
-    private static final UUID OTHER_USER = UUID.fromString("55555555-6666-7777-8888-999999999999");
+    private UUID admin;
+    private UUID otherUser;
 
     @Inject OwnerRepository owners;
+
+    @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+        otherUser = UuidV7.generate();
+    }
 
     @BeforeEach
     @AfterEach
@@ -28,8 +36,8 @@ public class AdminGlobalAccessTest {
         owners.deleteAll();
     }
 
-    private static String adminToken() {
-        return TestJwtUtil.adminToken(ADMIN);
+    private String adminToken() {
+        return TestJwtUtil.adminToken(admin);
     }
 
     @Test
@@ -76,7 +84,7 @@ public class AdminGlobalAccessTest {
                     .then().statusCode(200)
                     .body("items.size()", greaterThan(0))
                     .body("items[0].action", equalTo(action))
-                    .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
+                    .body("items[0].actorOwnerId", equalTo(admin.toString()))
                     .body("items[0].targetOwnerId", equalTo(ownerId));
         }
     }
@@ -84,7 +92,7 @@ public class AdminGlobalAccessTest {
     @Test
     void userCannotAccessAnotherOwner() {
         UUID victim = UuidV7.generate();
-        String userToken = TestJwtUtil.tokenFor(OTHER_USER);
+        String userToken = TestJwtUtil.tokenFor(otherUser);
 
         given().header("Authorization", "Bearer " + userToken)
                 .when().get("/api/owners/" + victim + "/secret-sets")

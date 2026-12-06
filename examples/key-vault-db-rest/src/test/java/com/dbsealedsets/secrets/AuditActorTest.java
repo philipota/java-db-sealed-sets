@@ -5,6 +5,7 @@ import com.google.crypto.tink.Aead;
 import com.dbsealedsets.keyvaultdb.jpa.SecretSetEntity;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import jakarta.inject.Inject;
@@ -16,11 +17,11 @@ import java.util.UUID;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class AuditActorTest {
-    private static final UUID OWNER = UUID.fromString("33333333-4444-5555-6666-777777777777");
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
-    private static final String BASE = "/api/owners/" + OWNER + "/secret-sets";
+    private UUID owner;
+    private UUID admin;
 
     @Inject SecretSetService svc;
     @Inject KeyProvider tink;
@@ -28,11 +29,13 @@ public class AuditActorTest {
     @Inject ObjectMapper mapper;
 
     @BeforeEach
-    void cleanup() {
-        try { svc.deleteAllSets(OWNER); } catch (Exception ignored) {}
+    void freshIds() {
+        owner = UuidV7.generate();
+        admin = UuidV7.generate();
     }
 
-    private String adminToken() { return TestJwtUtil.adminToken(ADMIN); }
+    private String base() { return "/api/owners/" + owner + "/secret-sets"; }
+    private String adminToken() { return TestJwtUtil.adminToken(admin); }
 
     private void persistOldVersionSet(UUID owner, UUID id) throws Exception {
         Aead previous = tink.keyFor(1);
@@ -56,18 +59,18 @@ public class AuditActorTest {
         given().contentType("application/json")
             .header("Authorization", "Bearer " + adminToken())
             .body("{\"secrets\":{\"user\":\"svc_a\",\"password\":\"passA\"}}")
-            .when().post(BASE)
+            .when().post(base())
             .then().statusCode(200);
 
         given().header("Authorization", "Bearer " + adminToken())
-            .queryParam("owner", OWNER)
+            .queryParam("owner", owner)
             .queryParam("action", "CREATE_SET")
             .when().get("/api/admin/audit")
             .then().statusCode(200)
             .body("items.size()", greaterThan(0))
             .body("items[0].action", equalTo("CREATE_SET"))
-            .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
-            .body("items[0].targetOwnerId", equalTo(OWNER.toString()));
+            .body("items[0].actorOwnerId", equalTo(admin.toString()))
+            .body("items[0].targetOwnerId", equalTo(owner.toString()));
     }
 
     @Test
@@ -75,7 +78,7 @@ public class AuditActorTest {
         UUID owner = UuidV7.generate();
         String base = "/api/owners/" + owner + "/secret-sets";
 
-        // Admin acts on the owner: actor = ADMIN, target = owner.
+        // Admin acts on the owner: actor = admin, target = owner.
         given().contentType("application/json")
             .header("Authorization", "Bearer " + adminToken())
             .body("{\"secrets\":{\"k\":\"admin\"}}")
@@ -95,7 +98,7 @@ public class AuditActorTest {
             .when().get("/api/owners/" + owner + "/audit")
             .then().statusCode(200)
             .body("items.size()", equalTo(2))
-            .body("items.actorOwnerId", hasItems(ADMIN.toString(), owner.toString()));
+            .body("items.actorOwnerId", hasItems(admin.toString(), owner.toString()));
 
         // Normal owner view: only its own actions on its own resources.
         given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(owner))
@@ -128,7 +131,7 @@ public class AuditActorTest {
             .then().statusCode(200)
             .body("items.size()", greaterThan(0))
             .body("items[0].action", equalTo("ROTATE_SET"))
-            .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
+            .body("items[0].actorOwnerId", equalTo(admin.toString()))
             .body("items[0].targetOwnerId", equalTo(owner.toString()));
 
         // Admin rotates everything: ROTATE_ALL has no target owner but keeps the real actor.
@@ -143,7 +146,7 @@ public class AuditActorTest {
             .then().statusCode(200)
             .body("items.size()", greaterThan(0))
             .body("items[0].action", equalTo("ROTATE_ALL"))
-            .body("items[0].actorOwnerId", equalTo(ADMIN.toString()));
+            .body("items[0].actorOwnerId", equalTo(admin.toString()));
 
         svc.deleteSet(owner, setId);
     }

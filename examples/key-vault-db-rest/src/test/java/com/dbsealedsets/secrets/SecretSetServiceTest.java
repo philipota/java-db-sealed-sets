@@ -1,9 +1,11 @@
 package com.dbsealedsets.secrets;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class SecretSetServiceTest {
     @Inject SecretSetService svc;

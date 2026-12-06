@@ -3,6 +3,7 @@ package com.dbsealedsets.secrets;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -25,13 +26,14 @@ import static org.hamcrest.Matchers.greaterThan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class AdminTokenRevocationTest {
     private static final String ISSUER = "java-db-sealed-sets-dev";
     private static final String AUDIENCE = "java-db-sealed-sets-dev";
-    private static final UUID ADMIN = UUID.fromString("99999999-8888-7777-6666-555555555555");
-    private static final UUID USER = UUID.fromString("44444444-5555-6666-7777-888888888888");
     private static final UUID ZERO = UUID.fromString("00000000-0000-0000-0000-000000000000");
+    private UUID admin;
+    private UUID user;
     private static final String OWNERS = "/api/admin/owners";
     private static final String REVOKE = "/api/admin/tokens/revoke";
     private static final String REVOKE_ALL = "/api/admin/tokens/revoke-all";
@@ -43,6 +45,12 @@ public class AdminTokenRevocationTest {
     @Inject TokenRevocationStateRepository revocationStates;
 
     @BeforeEach
+    void freshIds() {
+        admin = UuidV7.generate();
+        user = UuidV7.generate();
+    }
+
+    @BeforeEach
     @AfterEach
     @Transactional
     void reset() {
@@ -52,11 +60,11 @@ public class AdminTokenRevocationTest {
         revocationStates.deleteAll();
     }
 
-    private static String adminToken() {
-        return TestJwtUtil.adminToken(ADMIN);
+    private String adminToken() {
+        return TestJwtUtil.adminToken(admin);
     }
 
-    private static Response createOwner() {
+    private Response createOwner() {
         return given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .when().post(OWNERS)
@@ -74,18 +82,18 @@ public class AdminTokenRevocationTest {
         }
     }
 
-    private static String adminTokenWithJti(String jti) {
-        return TestJwtUtil.token(ADMIN, java.util.List.of("admin"),
+    private String adminTokenWithJti(String jti) {
+        return TestJwtUtil.token(admin, java.util.List.of("admin"),
                 java.time.Instant.now(), java.time.Instant.now().plusSeconds(600),
                 null, jti);
     }
 
     /** A valid admin JWT with no iat claim, signed by the trusted key. */
-    private static String adminTokenWithoutIat() {
-        return TestJwtUtil.tokenWithoutIat(ADMIN, java.util.List.of("admin"));
+    private String adminTokenWithoutIat() {
+        return TestJwtUtil.tokenWithoutIat(admin, java.util.List.of("admin"));
     }
 
-    private static void revokeJti(String jti) {
+    private void revokeJti(String jti) {
         given().header("Authorization", "Bearer " + adminToken())
                 .contentType("application/json")
                 .body(Map.of("jti", jti, "reason", "test revocation"))
@@ -116,7 +124,7 @@ public class AdminTokenRevocationTest {
                 .when().get("/api/admin/audit")
                 .then().statusCode(200)
                 .body("items.size()", greaterThan(0))
-                .body("items[0].actorOwnerId", equalTo(ADMIN.toString()))
+                .body("items[0].actorOwnerId", equalTo(admin.toString()))
                 .body("items[0].targetOwnerId", equalTo(ZERO.toString()));
     }
 
@@ -146,7 +154,7 @@ public class AdminTokenRevocationTest {
     @Test
     void revokeAllCutoffRejectsOldAdminTokenButAcceptsNewOnes() {
         Instant cutoff = Instant.now().minusSeconds(60);
-        String oldAdmin = TestJwtUtil.token(ADMIN, java.util.List.of("admin"),
+        String oldAdmin = TestJwtUtil.token(admin, java.util.List.of("admin"),
                 cutoff.minusSeconds(3600), Instant.now().plusSeconds(600),
                 null, java.util.UUID.randomUUID().toString());
 
@@ -197,7 +205,7 @@ public class AdminTokenRevocationTest {
                 .when().get("/api/admin/audit")
                 .then().statusCode(401);
 
-        String freshAdmin = TestJwtUtil.token(ADMIN, java.util.List.of("admin"),
+        String freshAdmin = TestJwtUtil.token(admin, java.util.List.of("admin"),
                 Instant.now().plusSeconds(5), Instant.now().plusSeconds(600),
                 null, java.util.UUID.randomUUID().toString());
         given().header("Authorization", "Bearer " + freshAdmin)
@@ -224,13 +232,13 @@ public class AdminTokenRevocationTest {
     void nonAdminCannotRevokeTokens() {
         String jti = UUID.randomUUID().toString();
 
-        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(USER))
+        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(user))
                 .contentType("application/json")
                 .body(Map.of("jti", jti, "reason", "not allowed"))
                 .when().post(REVOKE)
                 .then().statusCode(403);
 
-        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(USER))
+        given().header("Authorization", "Bearer " + TestJwtUtil.tokenFor(user))
                 .contentType("application/json")
                 .body(Map.of("confirm", CONFIRM))
                 .when().post(REVOKE_ALL)

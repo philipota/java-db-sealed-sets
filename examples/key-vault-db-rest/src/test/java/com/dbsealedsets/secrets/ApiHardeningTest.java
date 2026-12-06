@@ -1,7 +1,7 @@
 package com.dbsealedsets.secrets;
 
 import io.quarkus.test.junit.QuarkusTest;
-import jakarta.inject.Inject;
+import org.junit.jupiter.api.extension.ExtendWith;
 import jakarta.ws.rs.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,26 +12,25 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 public class ApiHardeningTest {
-    private static final UUID OWNER = UUID.fromString("33333333-4444-5555-6666-777777777777");
-    private static final String BASE = "/api/owners/" + OWNER + "/secret-sets";
-
-    @Inject SecretSetService svc;
+    private UUID owner;
 
     @BeforeEach
-    void cleanup() {
-        try { svc.deleteAllSets(OWNER); } catch (Exception ignored) {}
+    void freshOwner() {
+        owner = UuidV7.generate();
     }
 
-    private String token() { return TestJwtUtil.tokenFor(OWNER); }
-    private String adminToken() { return TestJwtUtil.adminToken(OWNER); }
+    private String base() { return "/api/owners/" + owner + "/secret-sets"; }
+    private String token() { return TestJwtUtil.tokenFor(owner); }
+    private String adminToken() { return TestJwtUtil.adminToken(owner); }
 
     private String newSet() {
         return given().contentType("application/json")
             .header("Authorization", "Bearer " + token())
             .body("{\"secrets\":{\"user\":\"svc_a\",\"password\":\"passA\"}}")
-            .when().post(BASE)
+            .when().post(base())
             .then().statusCode(200)
             .extract().path("id");
     }
@@ -41,28 +40,28 @@ public class ApiHardeningTest {
         newSet();
 
         given().header("Authorization", "Bearer " + token())
-            .when().delete(BASE)
+            .when().delete(base())
             .then().statusCode(400)
             .body("error", equalTo("validation"));
 
         given().header("Authorization", "Bearer " + token())
             .queryParam("confirm", "DELETE")
-            .when().delete(BASE)
+            .when().delete(base())
             .then().statusCode(400);
 
         given().header("Authorization", "Bearer " + token())
-            .when().get(BASE + "/count")
+            .when().get(base() + "/count")
             .then().statusCode(200)
             .body("count", equalTo(1));
 
         given().header("Authorization", "Bearer " + token())
             .queryParam("confirm", "DELETE_ALL")
-            .when().delete(BASE)
+            .when().delete(base())
             .then().statusCode(200)
             .body("status", equalTo("all_deleted"));
 
         given().header("Authorization", "Bearer " + token())
-            .when().get(BASE + "/count")
+            .when().get(base() + "/count")
             .then().statusCode(200)
             .body("count", equalTo(0));
     }
@@ -72,12 +71,12 @@ public class ApiHardeningTest {
         String id = newSet();
         // '!' is not allowed by the service key regex (^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$).
         given().header("Authorization", "Bearer " + token())
-            .when().get(BASE + "/" + id + "/entries/bad!key")
+            .when().get(base() + "/" + id + "/entries/bad!key")
             .then().statusCode(400)
             .body("error", equalTo("validation"));
 
         given().header("Authorization", "Bearer " + token())
-            .when().delete(BASE + "/" + id + "/entries/bad!key")
+            .when().delete(base() + "/" + id + "/entries/bad!key")
             .then().statusCode(400)
             .body("error", equalTo("validation"));
     }
@@ -102,24 +101,24 @@ public class ApiHardeningTest {
         newSet();
 
         given().header("Authorization", "Bearer " + adminToken())
-            .queryParam("owner", OWNER)
+            .queryParam("owner", owner)
             .queryParam("action", "CREATE_SET")
             .when().get("/api/admin/audit")
             .then().statusCode(200)
             .body("items.size()", greaterThan(0))
             .body("items[0].action", equalTo("CREATE_SET"))
             .body("items[0].success", equalTo(true))
-            .body("items[0].targetOwnerId", equalTo(OWNER.toString()));
+            .body("items[0].targetOwnerId", equalTo(owner.toString()));
     }
 
     @Test
     void rejectedDeleteAllIsAudited() {
         given().header("Authorization", "Bearer " + token())
-            .when().delete(BASE)
+            .when().delete(base())
             .then().statusCode(400);
 
         given().header("Authorization", "Bearer " + adminToken())
-            .queryParam("owner", OWNER)
+            .queryParam("owner", owner)
             .queryParam("action", "DELETE_ALL_SETS_REJECTED")
             .when().get("/api/admin/audit")
             .then().statusCode(200)

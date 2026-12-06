@@ -5,6 +5,7 @@ import com.google.crypto.tink.Aead;
 import com.dbsealedsets.keyvaultdb.jpa.SecretSetEntity;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import jakarta.inject.Inject;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Rotation with two genuinely distinct keys supplied by a dedicated profile:
  *  the v1 file and the v2 file are written before the Quarkus test application starts. */
+@ExtendWith(DbResetExtension.class)
 @QuarkusTest
 @TestProfile(KeyVersionRotationTest.TwoDistinctKeysProfile.class)
 public class KeyVersionRotationTest {
