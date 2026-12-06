@@ -1,6 +1,8 @@
 package com.dbsealedsets.keyvaultdb.jpa;
 
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
+import com.dbsealedsets.keyvaultdb.KeyVaultLimits;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -14,8 +16,31 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
-/** Serialises the secret map to the byte array encrypted by the AEAD. */
+/**
+ * Serialises the secret map to the byte array encrypted by the AEAD.
+ *
+ * <p>Wire format (version 1), all integers big-endian:
+ * <pre>
+ *   magic            4 bytes   0x4B564431
+ *   format version   1 byte    0x01
+ *   entry count      int
+ *   for each entry:
+ *     key length     int
+ *     key bytes      UTF-8
+ *     present        1 byte    0 = null value, 1 = value follows
+ *     value length   int       only when present = 1
+ *     value bytes    UTF-8     only when present = 1
+ * </pre>
+ *
+ * <p>Encoding validates the documented limits before writing a single byte.
+ * Decoding never trusts a stored length: every length is range-checked against
+ * the limits and the remaining input before an array is allocated.
+ */
 final class SecretCodec {
+
+    private static final int MAGIC = 0x4B564431;
+    private static final int FORMAT_VERSION = 1;
+    private static final int HEADER_BYTES = 4 + 1 + 4;
 
     private static final String UNREADABLE = "Stored secret set cannot be decrypted";
 
@@ -23,47 +48,101 @@ final class SecretCodec {
     }
 
     static byte[] encode(Map<String, String> secrets) {
-        for (String key : secrets.keySet()) {
-            if (key == null) {
-                throw new KeyVaultDbException("Secret keys must not be null");
+        KeyVaultValidation.requireSecrets(secrets);
+        Map<String, String> ordered = new TreeMap<>(secrets);
+
+        long plaintextSize = HEADER_BYTES;
+        for (Map.Entry<String, String> entry : ordered.entrySet()) {
+            plaintextSize += 4L + KeyVaultValidation.utf8Length(entry.getKey()) + 1L;
+            if (entry.getValue() != null) {
+                plaintextSize += 4L + KeyVaultValidation.utf8Length(entry.getValue());
             }
         }
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        KeyVaultValidation.requirePlaintextSize(plaintextSize);
+
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) plaintextSize);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(secrets.size());
-            for (Map.Entry<String, String> entry : new TreeMap<>(secrets).entrySet()) {
-                String key = entry.getKey();
-                out.writeUTF(key);
+            out.writeInt(MAGIC);
+            out.writeByte(FORMAT_VERSION);
+            out.writeInt(ordered.size());
+            for (Map.Entry<String, String> entry : ordered.entrySet()) {
+                byte[] key = entry.getKey().getBytes(StandardCharsets.UTF_8);
+                out.writeInt(key.length);
+                out.write(key);
                 String value = entry.getValue();
-                out.writeBoolean(value != null);
-                if (value != null) {
-                    out.writeUTF(value);
+                if (value == null) {
+                    out.writeByte(0);
+                } else {
+                    byte[] valueBytes = value.getBytes(StandardCharsets.UTF_8);
+                    out.writeByte(1);
+                    out.writeInt(valueBytes.length);
+                    out.write(valueBytes);
                 }
             }
         } catch (IOException e) {
-            throw new KeyVaultDbException("Secret set is too large", e);
+            // ByteArrayOutputStream does not perform I/O, but keep a stable wrapper.
+            throw new KeyVaultDbException(KeyVaultErrorCode.INTERNAL,
+                    "Secret set cannot be encoded", e);
         }
         return bytes.toByteArray();
     }
 
     static Map<String, String> decode(byte[] plain) {
+        if (plain == null || plain.length > KeyVaultLimits.MAX_PLAINTEXT_BYTES) {
+            throw unreadable(null);
+        }
         Map<String, String> secrets = new LinkedHashMap<>();
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain))) {
+            if (in.readInt() != MAGIC) {
+                throw unreadable(null);
+            }
+            if (in.readUnsignedByte() != FORMAT_VERSION) {
+                throw unreadable(null);
+            }
             int size = in.readInt();
-            if (size < 0) {
-                throw new KeyVaultDbException(UNREADABLE);
+            if (size < 0 || size > KeyVaultLimits.MAX_ENTRIES) {
+                throw unreadable(null);
             }
             for (int i = 0; i < size; i++) {
-                String key = in.readUTF();
-                secrets.put(key, in.readBoolean() ? in.readUTF() : null);
+                int keyLength = in.readInt();
+                if (keyLength < 0 || keyLength > KeyVaultLimits.MAX_KEY_BYTES
+                        || keyLength > in.available()) {
+                    throw unreadable(null);
+                }
+                byte[] keyBytes = new byte[keyLength];
+                in.readFully(keyBytes);
+                String key = new String(keyBytes, StandardCharsets.UTF_8);
+
+                int present = in.readUnsignedByte();
+                if (present == 0) {
+                    secrets.put(key, null);
+                } else if (present == 1) {
+                    int valueLength = in.readInt();
+                    if (valueLength < 0 || valueLength > KeyVaultLimits.MAX_VALUE_BYTES
+                            || valueLength > in.available()) {
+                        throw unreadable(null);
+                    }
+                    byte[] valueBytes = new byte[valueLength];
+                    in.readFully(valueBytes);
+                    secrets.put(key, new String(valueBytes, StandardCharsets.UTF_8));
+                } else {
+                    throw unreadable(null);
+                }
+            }
+            if (in.available() != 0) {
+                throw unreadable(null);
             }
         } catch (IOException e) {
-            throw new KeyVaultDbException(UNREADABLE, e);
+            throw unreadable(e);
         }
         return Collections.unmodifiableMap(secrets);
     }
 
     static byte[] aad(UUID ownerId, UUID setId) {
         return (ownerId + ":" + setId).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static KeyVaultDbException unreadable(Throwable cause) {
+        return new KeyVaultDbException(KeyVaultErrorCode.UNREADABLE, UNREADABLE, cause);
     }
 }

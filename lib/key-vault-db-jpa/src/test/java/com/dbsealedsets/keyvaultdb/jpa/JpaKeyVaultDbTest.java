@@ -3,6 +3,8 @@ package com.dbsealedsets.keyvaultdb.jpa;
 import com.dbsealedsets.keyvaultdb.KeyProvider;
 import com.dbsealedsets.keyvaultdb.KeyVaultDb;
 import com.dbsealedsets.keyvaultdb.KeyVaultDbException;
+import com.dbsealedsets.keyvaultdb.KeyVaultErrorCode;
+import com.dbsealedsets.keyvaultdb.KeyVaultLimits;
 import com.dbsealedsets.keyvaultdb.KeyVaultTableName;
 import com.dbsealedsets.keyvaultdb.SecretSetInfo;
 import com.google.crypto.tink.Aead;
@@ -13,11 +15,16 @@ import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityTransaction;
 import java.security.GeneralSecurityException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,13 +47,14 @@ class JpaKeyVaultDbTest {
         }
     }
 
+    private JdbcDataSource dataSource;
     private EntityManagerFactory entityManagerFactory;
-    private KeyProvider keyProvider;
+    private MutableKeyProvider keyProvider;
 
     @BeforeEach
     void setUp() {
         String url = "jdbc:h2:mem:jpa-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
-        JdbcDataSource dataSource = new JdbcDataSource();
+        this.dataSource = new JdbcDataSource();
         dataSource.setURL(url);
         dataSource.setUser("sa");
 
@@ -64,33 +72,7 @@ class JpaKeyVaultDbTest {
         SessionFactory sessionFactory = configuration.buildSessionFactory();
         this.entityManagerFactory = sessionFactory;
 
-        this.keyProvider = new KeyProvider() {
-            private final Aead current = aead(CURRENT_KEY);
-            private final Aead previous = aead(PREVIOUS_KEY);
-
-            @Override
-            public Aead current() {
-                return current;
-            }
-
-            @Override
-            public Aead previous() {
-                return previous;
-            }
-
-            @Override
-            public int currentVersion() {
-                return 2;
-            }
-
-            private Aead aead(byte[] raw) {
-                try {
-                    return new AesGcmJce(raw.clone());
-                } catch (GeneralSecurityException e) {
-                    throw new RuntimeException(e);
-                }
-            }
-        };
+        this.keyProvider = new MutableKeyProvider(2, CURRENT_KEY, PREVIOUS_KEY);
     }
 
     @AfterEach
@@ -179,13 +161,167 @@ class JpaKeyVaultDbTest {
         UUID owner1 = UUID.randomUUID();
         UUID owner2 = UUID.randomUUID();
         UUID setId = readWrite(db -> db.createSet(owner1, "name", Map.of("a", "1")));
-        assertThrows(KeyVaultDbException.class,
+        assertCode(KeyVaultErrorCode.NOT_FOUND_OR_DENIED,
                 () -> readWrite(db -> db.readSet(owner2, setId)));
-        assertThrows(KeyVaultDbException.class,
+        assertCode(KeyVaultErrorCode.NOT_FOUND_OR_DENIED,
                 () -> readWrite(db -> {
                     db.updateSet(owner2, setId, Map.of("a", "stolen"));
                     return null;
                 }));
+    }
+
+    @Test
+    void notFoundIsTyped() {
+        UUID owner = UUID.randomUUID();
+        assertCode(KeyVaultErrorCode.NOT_FOUND_OR_DENIED,
+                () -> readWrite(db -> db.readSet(owner, UUID.randomUUID())));
+    }
+
+    @Test
+    void validationRejectsBlankAndOversizedInput() {
+        UUID owner = UUID.randomUUID();
+
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, " ", Map.of())));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, "name", Map.of(" ", "v"))));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, "name",
+                        Map.of("k".repeat(256), "v"))));
+
+        Map<String, String> oversizedValue = new LinkedHashMap<>();
+        oversizedValue.put("k", "v".repeat(KeyVaultLimits.MAX_VALUE_BYTES + 1));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, "name", oversizedValue)));
+
+        Map<String, String> tooManyEntries = new LinkedHashMap<>();
+        for (int i = 0; i <= KeyVaultLimits.MAX_ENTRIES; i++) {
+            tooManyEntries.put("k" + i, "v");
+        }
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(owner, "name", tooManyEntries)));
+
+        UUID setId = readWrite(db -> db.createSet(owner, "valid", Map.of("k", "v")));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.createSet(null, "name", Map.of())));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.readSet(null, setId)));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.readSet(owner, null)));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> {
+                    db.updateSet(owner, null, Map.of());
+                    return null;
+                }));
+    }
+
+    @Test
+    void pagedListingUsesMetadataOnly() {
+        UUID owner = UUID.randomUUID();
+        UUID set1 = readWrite(db -> db.createSet(owner, "n1", Map.of("secret", "one")));
+        UUID set2 = readWrite(db -> db.createSet(owner, "n2", Map.of("secret", "two")));
+        UUID set3 = readWrite(db -> db.createSet(owner, "n3", Map.of("secret", "three")));
+
+        // Deterministic creation order, independent of clock granularity.
+        updateCreatedAt(set1, 1_000L);
+        updateCreatedAt(set2, 2_000L);
+        updateCreatedAt(set3, 3_000L);
+
+        assertEquals(List.of("n3", "n2", "n1"),
+                names(readWrite(db -> db.listSets(owner))));
+
+        List<SecretSetInfo> firstPage = readWrite(db -> db.listSets(owner, 0, 2));
+        assertEquals(List.of("n3", "n2"), names(firstPage));
+        assertEquals(2, firstPage.size());
+
+        List<SecretSetInfo> secondPage = readWrite(db -> db.listSets(owner, 2, 1));
+        assertEquals(List.of("n1"), names(secondPage));
+        assertEquals(set1, secondPage.get(0).id());
+
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.listSets(owner, 0, 0)));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.listSets(owner, 0, KeyVaultLimits.MAX_PAGE_SIZE + 1)));
+        assertCode(KeyVaultErrorCode.VALIDATION,
+                () -> readWrite(db -> db.listSets(owner, -1, 1)));
+    }
+
+    @Test
+    void rotationReencryptsAndIsIdempotent() {
+        keyProvider.set(1, PREVIOUS_KEY, null);
+        UUID owner = UUID.randomUUID();
+        UUID setId = readWrite(db -> db.createSet(owner, "name", Map.of("a", "1")));
+        assertEquals(1, storedKeyVersion(setId));
+
+        keyProvider.set(2, CURRENT_KEY, PREVIOUS_KEY);
+        int firstRotation = readWrite(db -> db.rotateSet(owner, setId));
+        assertEquals(1, firstRotation);
+        assertEquals(2, storedKeyVersion(setId));
+        assertEquals(Map.of("a", "1"), readWrite(db -> db.readSet(owner, setId)));
+
+        // Already on the current version: no rewrite.
+        int secondRotation = readWrite(db -> db.rotateSet(owner, setId));
+        assertEquals(0, secondRotation);
+
+        // Reading still works once the previous key is gone.
+        keyProvider.set(2, CURRENT_KEY, null);
+        assertEquals(Map.of("a", "1"), readWrite(db -> db.readSet(owner, setId)));
+    }
+
+    @Test
+    void rotatesAllOwnerSetsInOneTransaction() {
+        keyProvider.set(1, PREVIOUS_KEY, null);
+        UUID owner = UUID.randomUUID();
+        UUID otherOwner = UUID.randomUUID();
+        UUID set1 = readWrite(db -> db.createSet(owner, "n1", Map.of("a", "1")));
+        UUID set2 = readWrite(db -> db.createSet(owner, "n2", Map.of("b", "2")));
+        UUID set3 = readWrite(db -> db.createSet(owner, "n3", Map.of("c", "3")));
+        UUID otherSet = readWrite(db -> db.createSet(otherOwner, "n4", Map.of("d", "4")));
+
+        keyProvider.set(2, CURRENT_KEY, PREVIOUS_KEY);
+        long needingRotation = readWrite(db -> db.countSetsNeedingRotation(owner));
+        long otherNeedingRotation = readWrite(db -> db.countSetsNeedingRotation(otherOwner));
+        assertEquals(3L, needingRotation);
+        assertEquals(1L, otherNeedingRotation);
+
+        int rotated = readWrite(db -> db.rotateOwnerSets(owner));
+        long remaining = readWrite(db -> db.countSetsNeedingRotation(owner));
+        long otherRemaining = readWrite(db -> db.countSetsNeedingRotation(otherOwner));
+        assertEquals(3, rotated);
+        assertEquals(0L, remaining);
+        assertEquals(1L, otherRemaining);
+        assertEquals(2, storedKeyVersion(set1));
+        assertEquals(2, storedKeyVersion(set2));
+        assertEquals(2, storedKeyVersion(set3));
+        assertEquals(1, storedKeyVersion(otherSet));
+        assertEquals(Map.of("b", "2"), readWrite(db -> db.readSet(owner, set2)));
+    }
+
+    @Test
+    void rotationReportsMissingOldKey() {
+        keyProvider.set(1, PREVIOUS_KEY, null);
+        UUID owner = UUID.randomUUID();
+        UUID setId = readWrite(db -> db.createSet(owner, "name", Map.of("a", "1")));
+
+        keyProvider.set(2, CURRENT_KEY, null);
+        assertCode(KeyVaultErrorCode.KEY_VERSION_UNSUPPORTED,
+                () -> readWrite(db -> db.rotateSet(owner, setId)));
+    }
+
+    @Test
+    void aadBindsCiphertextToOwner() {
+        UUID owner = UUID.randomUUID();
+        UUID otherOwner = UUID.randomUUID();
+        UUID setId = readWrite(db -> db.createSet(owner, "name", Map.of("a", "1")));
+
+        // Move the row to another owner behind the API's back. The owner-scoped
+        // predicate now matches, so only the AAD check can reject the read.
+        updateOwner(setId, otherOwner);
+
+        assertCode(KeyVaultErrorCode.UNREADABLE,
+                () -> readWrite(db -> db.readSet(otherOwner, setId)));
+        assertCode(KeyVaultErrorCode.NOT_FOUND_OR_DENIED,
+                () -> readWrite(db -> db.readSet(owner, setId)));
     }
 
     private <T> T readWrite(Function<KeyVaultDb, T> operation) {
@@ -203,6 +339,94 @@ class JpaKeyVaultDbTest {
             throw e;
         } finally {
             entityManager.close();
+        }
+    }
+
+    private static KeyVaultDbException assertCode(KeyVaultErrorCode expected, Executable operation) {
+        KeyVaultDbException exception = assertThrows(KeyVaultDbException.class, operation);
+        assertEquals(expected, exception.code(),
+                "unexpected error code for message: " + exception.getMessage());
+        return exception;
+    }
+
+    private static List<String> names(List<SecretSetInfo> sets) {
+        return sets.stream().map(SecretSetInfo::name).toList();
+    }
+
+    private int storedKeyVersion(UUID setId) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "select key_version from kv_secret_sets where id = ?")) {
+            statement.setString(1, setId.toString());
+            try (ResultSet result = statement.executeQuery()) {
+                assertTrue(result.next(), "missing row " + setId);
+                return result.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void updateOwner(UUID setId, UUID ownerId) {
+        execute("update kv_secret_sets set owner_id = ? where id = ?",
+                ownerId.toString(), setId.toString());
+    }
+
+    private void updateCreatedAt(UUID setId, long epochMicros) {
+        execute("update kv_secret_sets set created_at = ? where id = ?",
+                epochMicros, setId.toString());
+    }
+
+    private void execute(String sql, Object... parameters) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) {
+                statement.setObject(i + 1, parameters[i]);
+            }
+            assertEquals(1, statement.executeUpdate(), "expected one updated row");
+        } catch (SQLException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Test key provider whose key material can be swapped between operations. */
+    private static final class MutableKeyProvider implements KeyProvider {
+
+        private int currentVersion;
+        private Aead current;
+        private Aead previous;
+
+        private MutableKeyProvider(int currentVersion, byte[] currentKey, byte[] previousKey) {
+            set(currentVersion, currentKey, previousKey);
+        }
+
+        void set(int currentVersion, byte[] currentKey, byte[] previousKey) {
+            this.currentVersion = currentVersion;
+            this.current = aead(currentKey);
+            this.previous = previousKey == null ? null : aead(previousKey);
+        }
+
+        @Override
+        public Aead current() {
+            return current;
+        }
+
+        @Override
+        public Aead previous() {
+            return previous;
+        }
+
+        @Override
+        public int currentVersion() {
+            return currentVersion;
+        }
+
+        private static Aead aead(byte[] raw) {
+            try {
+                return new AesGcmJce(raw.clone());
+            } catch (GeneralSecurityException e) {
+                throw new IllegalStateException(e);
+            }
         }
     }
 }

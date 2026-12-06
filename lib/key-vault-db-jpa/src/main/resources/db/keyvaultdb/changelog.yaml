@@ -27,3 +27,19 @@ databaseChangeLog:
             tableName: ${table}
             columns:
               - column: {name: owner_id}
+
+  # Owner-scoped listing and rotation filter by owner and order by creation
+  # time, so the single-column index is replaced by a composite one.
+  - changeSet:
+      id: 3-owner-created-index
+      author: keyvaultdb
+      changes:
+        - dropIndex:
+            indexName: ${index}
+            tableName: ${table}
+        - createIndex:
+            indexName: ${index}
+            tableName: ${table}
+            columns:
+              - column: {name: owner_id}
+              - column: {name: created_at}
