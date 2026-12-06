@@ -20,7 +20,7 @@ delivering functional gains.
   - `lib/key-vault-db-quarkus` — Quarkus extension (CDI wiring, config, `FileKeyProvider`, schema bootstrap).
 - It is consumed by **both Java and Kotlin applications** (Java-first public API).
 - The public API is small and stable (`KeyVaultDb`).
-- It is covered by tests (core 6, JPA 7, REST example 139, sample Java 14, sample Kotlin 14).
+- It is covered by tests (core 6, JPA 31, runtime 6, REST example 141, sample Java 14, sample Kotlin 14).
 
 See the module READMEs under [`lib/`](https://github.com/philipota/java-db-sealed-sets/tree/main/lib) for the contract and configuration.
 

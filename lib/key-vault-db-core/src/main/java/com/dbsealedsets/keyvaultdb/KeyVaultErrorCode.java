@@ -26,6 +26,9 @@ public enum KeyVaultErrorCode {
     /** A transient persistence failure; retrying may succeed. */
     TRANSIENT,
 
+    /** The Key Vault DB schema is missing, out of date or could not be managed. */
+    SCHEMA,
+
     /** An unexpected internal failure (for example an encryption error). */
     INTERNAL
 }

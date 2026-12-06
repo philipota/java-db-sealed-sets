@@ -15,11 +15,11 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 | Item | Severity | Status | What it changes |
 |---|---|---|---|
 | 1. Atomic, concurrency-safe rotation | Blocker | in progress | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
-| 2. Safe and optional schema bootstrap | High | planned | `schema-management=none\|validate\|migrate`, separate migration credentials, correct startup ordering, lock handling and DDL documentation. |
+| 2. Safe and optional schema bootstrap | High | in progress | `schema-management=none\|validate\|migrate`, separate migration credentials, correct startup ordering, lock handling and DDL documentation. |
 | 3. Naming, configuration and schema correctness | High | planned | Compose instead of replacing the application's naming strategy; make prefix/schema consistent and treat schema as a real schema. |
 | 4. Input limits and error taxonomy | High | in progress | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
 | 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
-| 6. Key identity and lifecycle | High | planned | A key id/fingerprint bound to the version, rejection of identical current/previous keys, and `FileKeyProvider` tests. |
+| 6. Key identity and lifecycle | High | in progress | A key id/fingerprint bound to the version, rejection of identical current/previous keys, and `FileKeyProvider` tests. |
 | 7. Shippable artifact | High/Medium | planned | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
 | 8. Production test suite | High | planned | The failure-mode tests that gate a production release. |
 
@@ -44,7 +44,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 2. Safe and optional schema bootstrap (High)
 
-**Current state.** `KeyVaultSchemaBootstrap` always applies the Liquibase changelog on `StartupEvent` using the runtime datasource. There is no opt-out, no validation-only mode and no separate DDL credential.
+**Current state (in progress).** `quarkus.key-vault-db.schema-management` now selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Still missing: a separate migration datasource/credentials, guaranteed pre-Hibernate ordering, and real-database lock/stale-lock tests.
 
 **Work.**
 
@@ -118,7 +118,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 6. Key identity and lifecycle (High)
 
-**Current state.** A key is identified only by an integer version. There is no fingerprint/key id, identical current/previous key material is not rejected, and `FileKeyProvider` has no dedicated unit tests.
+**Current state (in progress).** `KeyProvider.fingerprint(version)` exposes a non-secret truncated SHA-256 of the key material, `FileKeyProvider` logs each version's fingerprint at startup and rejects identical current/previous keys with `VALIDATION`, and its failure modes are covered by unit tests. Still missing: binding a key id/fingerprint into each stored row (row-level key-id binding) and a fuller lifecycle/retirement model.
 
 **Work.**
 

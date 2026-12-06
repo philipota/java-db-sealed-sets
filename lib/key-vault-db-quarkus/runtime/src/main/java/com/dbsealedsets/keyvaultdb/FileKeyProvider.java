@@ -6,25 +6,38 @@ import io.quarkus.runtime.StartupEvent;
 import io.quarkus.arc.DefaultBean;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
+import org.jboss.logging.Logger;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 
 /** Loads the configured AES-256 keys from files and exposes them as a {@link KeyProvider}.
  *
  *  <p>Both key files must contain exactly 32 raw bytes or base64 text decoding to
- *  32 bytes. A missing or invalid file fails fast with a generic message. */
+ *  32 bytes. A missing or invalid file fails fast with a generic message.
+ *  Identical current and previous key material is rejected at startup, and each
+ *  version is logged with a non-secret SHA-256 fingerprint. */
 @ApplicationScoped
 @DefaultBean
 public class FileKeyProvider implements KeyProvider {
 
+    private static final Logger LOG = Logger.getLogger(FileKeyProvider.class);
+
     private static final String GENERIC_ERROR = "Master key unavailable";
+
+    private static final String IDENTICAL_KEYS_ERROR = "current and previous master keys must differ";
 
     private final KeyVaultDbConfig config;
 
@@ -36,7 +49,8 @@ public class FileKeyProvider implements KeyProvider {
 
     /** Fail at boot rather than on the first secret-set operation. */
     void loadAtStartup(@Observes StartupEvent event) {
-        keys();
+        Keys loaded = keys();
+        LOG.infof("Key Vault DB master key versions and fingerprints: %s", loaded.fingerprints());
     }
 
     @Override
@@ -54,6 +68,11 @@ public class FileKeyProvider implements KeyProvider {
         return keys().version();
     }
 
+    @Override
+    public Optional<String> fingerprint(int version) {
+        return Optional.ofNullable(keys().fingerprints().get(version));
+    }
+
     private Keys keys() {
         Keys local = keys;
         if (local != null) {
@@ -62,17 +81,40 @@ public class FileKeyProvider implements KeyProvider {
         synchronized (this) {
             local = keys;
             if (local == null) {
-                int version = config.currentVersion();
-                Aead current = newAead(readKey(config.masterKeyPath()));
-                Aead previous = null;
-                Optional<String> previousPath = config.previousKeyPath();
-                if (previousPath.isPresent() && !previousPath.get().isBlank()) {
-                    previous = newAead(readKey(previousPath.get()));
-                }
-                local = new Keys(version, current, previous);
+                local = load();
                 keys = local;
             }
             return local;
+        }
+    }
+
+    private Keys load() {
+        int version = config.currentVersion();
+        byte[] currentRaw = readKey(config.masterKeyPath());
+        byte[] previousRaw = null;
+        try {
+            Optional<String> previousPath = config.previousKeyPath();
+            if (previousPath.isPresent() && !previousPath.get().isBlank()) {
+                previousRaw = readKey(previousPath.get());
+            }
+            if (previousRaw != null && Arrays.equals(currentRaw, previousRaw)) {
+                throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION, IDENTICAL_KEYS_ERROR);
+            }
+
+            Map<Integer, String> fingerprints = new LinkedHashMap<>();
+            fingerprints.put(version, fingerprint(currentRaw));
+            Aead current = newAead(currentRaw);
+            Aead previous = null;
+            if (previousRaw != null) {
+                fingerprints.put(version - 1, fingerprint(previousRaw));
+                previous = newAead(previousRaw);
+            }
+            return new Keys(version, current, previous, Collections.unmodifiableMap(fingerprints));
+        } finally {
+            Arrays.fill(currentRaw, (byte) 0);
+            if (previousRaw != null) {
+                Arrays.fill(previousRaw, (byte) 0);
+            }
         }
     }
 
@@ -122,6 +164,19 @@ public class FileKeyProvider implements KeyProvider {
         throw new KeyVaultDbException(GENERIC_ERROR);
     }
 
-    private record Keys(int version, Aead current, Aead previous) {
+    /** Non-secret identity: first 16 hex characters of SHA-256 over the raw key. */
+    private static String fingerprint(byte[] raw) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw);
+            String hex = HexFormat.of().formatHex(digest);
+            Arrays.fill(digest, (byte) 0);
+            return hex.substring(0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new KeyVaultDbException(GENERIC_ERROR, e);
+        }
+    }
+
+    private record Keys(int version, Aead current, Aead previous,
+                        Map<Integer, String> fingerprints) {
     }
 }

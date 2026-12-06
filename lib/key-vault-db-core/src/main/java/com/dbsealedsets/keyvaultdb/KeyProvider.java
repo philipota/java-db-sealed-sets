@@ -2,6 +2,8 @@ package com.dbsealedsets.keyvaultdb;
 
 import com.google.crypto.tink.Aead;
 
+import java.util.Optional;
+
 /**
  * Source of the AES-256-GCM keys used by the JPA-backed implementation.
  *
@@ -30,5 +32,17 @@ public interface KeyProvider {
             return previous();
         }
         return null;
+    }
+
+    /**
+     * Non-secret, stable identity of the loaded key material for {@code version}.
+     *
+     * <p>The value is safe to log and compare with a key inventory: it must be
+     * derived from the key bytes (for example a truncated SHA-256) but must never
+     * reveal the key itself. Providers that do not track key identity return an
+     * empty value, which is also the result for an unknown version.
+     */
+    default Optional<String> fingerprint(int version) {
+        return Optional.empty();
     }
 }

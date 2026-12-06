@@ -40,4 +40,21 @@ public interface KeyVaultDbConfig {
      *  schema. Must match {@code ^[A-Za-z_][A-Za-z0-9_]*$} when set. */
     @WithName("schema")
     Optional<String> schema();
+
+    /** What to do with the Key Vault DB schema at startup: {@code none},
+     *  {@code validate} (default) or {@code migrate}. Any other value fails
+     *  startup with a {@code VALIDATION} error. */
+    @WithName("schema-management")
+    @WithDefault("validate")
+    String schemaManagement();
+
+    /** How long to wait for the Liquibase changelog lock, in seconds. */
+    @WithName("migration-lock-wait-seconds")
+    @WithDefault("30")
+    int migrationLockWaitSeconds();
+
+    /** Maximum number of attempts for a transient Liquibase migration failure. */
+    @WithName("migration-attempts")
+    @WithDefault("3")
+    int migrationAttempts();
 }
