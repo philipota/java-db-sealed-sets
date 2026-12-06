@@ -38,7 +38,7 @@ Each item states whether it is a **planned fix** tracked in the roadmap or an **
 
 ### Packaging and release
 
-- **Not yet a shippable release artifact — planned fix ([roadmap item 7](docs/LIBRARY_ROADMAP.md#7-shippable-artifact-highmedium)).** The version is `1.0.0-SNAPSHOT`. There are no sources/javadoc jars, no `Automatic-Module-Name`, no flatten/published parent POMs, no reproducible-build metadata, no dependency-convergence enforcement, no bounded Quarkus version range, and no formal native-image decision in the build. JVM use is the only tested mode.
+- **Release artifacts are wired for local publishing — landed ([roadmap item 7](docs/LIBRARY_ROADMAP.md#7-shippable-artifact-highmedium)).** The version is `1.0.0`. The build produces sources and Javadoc jars, sets `Automatic-Module-Name` on every published jar, flattens consumer-facing POMs, pins `project.build.outputTimestamp` for reproducible archives and ships a `release` profile that publishes the four artifacts. The extension is JVM-only; native image is explicitly unsupported and untested. Publishing still requires a repository URL and credentials.
 
 ## Examples (POC skeletons) — non-goals
 

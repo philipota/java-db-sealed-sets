@@ -43,7 +43,7 @@ flowchart LR
 <dependency>
   <groupId>com.dbsealedsets</groupId>
   <artifactId>keyvaultdb</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
 </dependency>
 <!-- Add the JDBC driver for your database -->
 <dependency>

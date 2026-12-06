@@ -50,16 +50,19 @@ fails if either module ever acquires one.
 
 ## Release steps for 1.0.0
 
-1. **Set the version.** All POMs already declare `1.0.0` (root POM,
-   `lib/pom.xml`, the Quarkus parent and its modules, and every example POM
-   that references `com.dbsealedsets:*`). Verify there is no SNAPSHOT left:
+1. **Confirm the release version.** The release starts from `1.0.0`: the root
+   POM, `lib/pom.xml`, the Quarkus parent and its modules, and every example POM
+   that references `com.dbsealedsets:*` already declare `1.0.0`. Before tagging,
+   verify that no POM still references the previous release version:
 
    ```bash
-   grep -rn "1.0.0-SNAPSHOT" --include=pom.xml .
+   grep -rn "<previous-version>" --include=pom.xml .
    ```
 
-   The command must print nothing. (Non-POM files such as generated
-   `.flattened-pom.xml`, docs or READMEs are not part of the release version.)
+   The command must print nothing. Replace `<previous-version>` with the version
+   being superseded (for example `0.9.0` when releasing `1.0.0`). (Non-POM files
+   such as generated `.flattened-pom.xml`, docs or READMEs are not part of the
+   release version.)
 
 2. **Pin the reproducible-build timestamp.** `project.build.outputTimestamp` is
    set in the root `pom.xml` and in `lib/pom.xml`. Set both to the release
@@ -140,4 +143,7 @@ fails if either module ever acquires one.
    git push origin v1.0.0
    ```
 
-9. **Bump back to the next SNAPSHOT** on `main` after the tag.
+9. **Bump to the next development version.** After the tag, update the POMs on
+   `main` to the next version (for example `1.1.0-SNAPSHOT`) and commit. Re-run
+   the check from step 1 with the released `1.0.0` as the previous version to
+   make sure no POM still points at the tag.

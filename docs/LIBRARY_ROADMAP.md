@@ -8,7 +8,7 @@ This roadmap covers the **reusable library** only: `lib/key-vault-db-core`, `lib
 
 The `examples/*` modules are POC skeletons used to demonstrate integration. They are **out of scope** here; their missing auth/ops/scale features are intentional non-goals documented in [LIMITES.md](https://github.com/philipota/java-db-sealed-sets/blob/main/LIMITES.md).
 
-No roadmap item is fully complete yet. Items with a landed partial implementation are marked `in progress`; they only become `done` once the acceptance criteria below are met.
+Items marked `done` satisfy every acceptance criterion below. Items marked `in progress` have a landed partial implementation; their note names the one remaining gap.
 
 ## Summary
 
@@ -17,15 +17,15 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 | 1. Atomic, concurrency-safe rotation | Blocker | in progress | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
 | 2. Safe and optional schema bootstrap | High | in progress | `schema-management=none\|validate\|migrate`, pre-Hibernate startup ordering, separate migration credentials, lock handling and DDL documentation. |
 | 3. Naming, configuration and schema correctness | High | in progress | Compose instead of replacing the application's naming strategy; make prefix/schema build-time-fixed and treat schema as a real schema. |
-| 4. Input limits and error taxonomy | High | in progress | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
+| 4. Input limits and error taxonomy | High | done | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
 | 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
-| 6. Key identity and lifecycle | High | in progress | A row-level key fingerprint bound to each write, rejection of identical current/previous keys, and `FileKeyProvider` tests. KMS/key-id lifecycle remains out of scope. |
-| 7. Shippable artifact | High/Medium | planned | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
-| 8. Production test suite | High | planned | The failure-mode tests that gate a production release. |
+| 6. Key identity and lifecycle | High | done | A row-level key fingerprint bound to each write, rejection of identical current/previous keys, and `FileKeyProvider` tests. KMS/key-id lifecycle remains out of scope. |
+| 7. Shippable artifact | High/Medium | done | Publishable POMs, sources/javadoc, module names, reproducible builds, convergence and a Quarkus/native-image policy. |
+| 8. Production test suite | High | in progress | The failure-mode tests that gate a production release. |
 
 ## 1. Atomic, concurrency-safe rotation (Blocker)
 
-**Current state (in progress).** The library exposes `rotateSet(ownerId, setId)`, `rotateOwnerSets(ownerId)` and `countSetsNeedingRotation(ownerId)`; each set is row-locked, decrypted with its stored version and re-encrypted with the current key in one transaction, and the REST example now calls `rotateSet` per set. Still missing: real multi-instance concurrency tests on H2 and a real database, and the documented `CONFLICT`/retry contract for competing writers.
+**Current state (in progress).** The library exposes `rotateSet(ownerId, setId)`, `rotateOwnerSets(ownerId)` and `countSetsNeedingRotation(ownerId)`; each set is row-locked, decrypted with its stored version and re-encrypted with the current key in one transaction, and the REST example calls `rotateSet` per set. `JpaKeyVaultDbConcurrencyTest` exercises two independent `EntityManagerFactory` instances on H2 and covers lost-update prevention, idempotent re-runs and a writer racing a rotator. Remaining gap: the rotation-concurrency tests run only on H2; the real-database suites exercise concurrent writers but not a writer racing a rotator, so the "H2 and at least one real database" criterion is not met.
 
 **Work.**
 
@@ -44,7 +44,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 2. Safe and optional schema bootstrap (High)
 
-**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. A least-privilege migration datasource is supported through `quarkus.key-vault-db.migration-datasource`: the recorder resolves that named Agroal datasource with the `io.quarkus.agroal.DataSource` qualifier, uses it only for Liquibase, and fails with `VALIDATION` when the bean is missing; it must point at the same physical database and engine as the runtime datasource. Both `validate` and `migrate` preflight a non-empty configured schema via `DatabaseMetaData.getSchemas()` and fail with `SCHEMA` when it does not exist; the library never creates schemas. Still missing: real-database lock/stale-lock coverage.
+**Current state (in progress).** `quarkus.key-vault-db.schema-management` selects `none`, `validate` (default) or `migrate`; `none` does no DDL, `validate` fails with a typed `SCHEMA` error on unrun change sets, and `migrate` applies the changelog with a configurable Liquibase lock wait and transient-failure retries. Schema management now runs at `RUNTIME_INIT` through `KeyVaultSchemaRecorder`, before Hibernate ORM initialises: the deployment step consumes `BeanContainerBuildItem` and produces `JdbcDataSourceSchemaReadyBuildItem`, the same ordering mechanism Flyway and Liquibase use. `quarkus.hibernate-orm.database.generation=validate` is therefore supported against a fresh database and is exercised by the sample, Kotlin sample and REST example test suites with `schema-management=migrate`. A least-privilege migration datasource is supported through `quarkus.key-vault-db.migration-datasource`: the recorder resolves that named Agroal datasource with the `io.quarkus.agroal.DataSource` qualifier, uses it only for Liquibase, and fails with `VALIDATION` when the bean is missing; it must point at the same physical database and engine as the runtime datasource. Both `validate` and `migrate` preflight a non-empty configured schema via `DatabaseMetaData.getSchemas()` and fail with `SCHEMA` when it does not exist; the library never creates schemas. Remaining gap: no test covers a deliberately held or stale Liquibase changelog lock against a real database.
 
 **Work.**
 
@@ -66,7 +66,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 3. Naming, configuration and schema correctness (High)
 
-**Current state (in progress).** `KeyVaultNamingStrategy` composes with the application's physical naming strategy configured through `quarkus.hibernate-orm.physical-naming-strategy` (falling back to the `hibernate.physical_naming_strategy` system property and then Hibernate's standard implementation), so application entities keep their own physical names while the key-vault table is still prefixed. The schema is applied through `toPhysicalSchemaName` as a real schema identifier instead of being folded into the table name. `table-prefix` and `schema` moved to a build-time-fixed config root, and an unknown db-kind is rejected with `VALIDATION` instead of silently defaulting to PostgreSQL. Still missing: a strategy configured only in `persistence.xml` is not visible to the resolver (it must be set through `quarkus.hibernate-orm.physical-naming-strategy`), and schema creation remains the deployment's responsibility.
+**Current state (in progress).** `KeyVaultNamingStrategy` composes with the application's physical naming strategy configured through `quarkus.hibernate-orm.physical-naming-strategy` (falling back to the `hibernate.physical_naming_strategy` system property and then Hibernate's standard implementation), so application entities keep their own physical names while the key-vault table is still prefixed. The schema is applied through `toPhysicalSchemaName` as a real schema identifier instead of being folded into the table name. `table-prefix` and `schema` moved to a build-time-fixed config root, and an unknown db-kind is rejected with `VALIDATION` instead of silently defaulting to PostgreSQL. A strategy configured only in `persistence.xml` remains unsupported (configure it through `quarkus.hibernate-orm.physical-naming-strategy`), and schema creation stays the deployment's responsibility. Remaining gap: the non-empty-schema test runs only on H2; the PostgreSQL suite uses an empty schema, so the "H2 and PostgreSQL" criterion is not met.
 
 **Work.**
 
@@ -84,7 +84,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 4. Input limits and error taxonomy (High)
 
-**Current state (in progress).** `KeyVaultLimits` documents and enforces name/key/value/entry/encoded-payload/page bounds with `VALIDATION` before encryption or a database round trip, and `KeyVaultDbException.code()` exposes typed codes; persistence and optimistic-lock failures are wrapped as `TRANSIENT`/`CONFLICT`. Still missing: per-code contract tests and real-database coverage of those mappings.
+**Current state (done).** `KeyVaultLimits` documents and enforces name/key/value/entry/encoded-payload/page bounds with `VALIDATION` before encryption or a database round trip, and `KeyVaultDbException.code()` exposes typed codes; every code has a contract test, including the `KEY_MISMATCH` and `SCHEMA` cases. Persistence and optimistic-lock failures are wrapped as `TRANSIENT`/`CONFLICT`, and messages stay generic without key material, file paths or SQL detail.
 
 **Work.**
 
@@ -102,7 +102,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 5. Bounded listing and metadata queries (High)
 
-**Current state (in progress).** `listSets(ownerId, offset, limit)` returns a bounded metadata projection without loading `encrypted_blob`, `countSets`/`countSetsNeedingRotation` count in SQL and the Liquibase changelog adds an `(owner_id, created_at)` index. The unbounded `listSets(UUID)` overload still exists and the REST example still filters, sorts and pages in memory. Still missing: query-plan and page-boundary tests on real databases, and bounding or removing the legacy overload.
+**Current state (in progress).** `listSets(ownerId, offset, limit)` returns a bounded metadata projection without loading `encrypted_blob`, `countSets`/`countSetsNeedingRotation` count in SQL and the Liquibase changelog adds an `(owner_id, created_at)` index. Remaining gap: the legacy unbounded `listSets(UUID)` overload still exists (and the REST example still uses it), so listing can still return an unbounded result set.
 
 **Work.**
 
@@ -120,7 +120,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 6. Key identity and lifecycle (High)
 
-**Current state (in progress).** `KeyProvider.fingerprint(version)` exposes a non-secret full SHA-256 of the key material, `FileKeyProvider` logs each version's fingerprint at startup and rejects identical current/previous keys with `VALIDATION`, and its failure modes are covered by unit tests. Row-level fingerprint binding has landed: each write and rotation stores the fingerprint in `key_fingerprint`, and reads/rotations fail with `KEY_MISMATCH` when the configured key for that version differs. Still missing: a fuller lifecycle/retirement model. KMS integration and an external key-id lifecycle remain out of scope for the library.
+**Current state (done).** `KeyProvider.fingerprint(version)` exposes a non-secret full SHA-256 of the key material, `FileKeyProvider` logs each version's fingerprint at startup and rejects identical current/previous keys with `VALIDATION`, and its failure modes are covered by unit tests. Row-level fingerprint binding is in place: each write and rotation stores the fingerprint in `key_fingerprint`, and reads/rotations fail with `KEY_MISMATCH` when the configured key for that version differs. KMS integration, an external key-id lifecycle and a fuller lifecycle/retirement model remain out of scope for the library.
 
 **Work.**
 
@@ -138,7 +138,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 7. Shippable artifact (High/Medium)
 
-**Current state.** The version is `1.0.0-SNAPSHOT`. The build has no sources/javadoc jars, no `Automatic-Module-Name`, no flatten/published parent POMs, no reproducible-build metadata, no dependency-convergence enforcement and no bounded Quarkus range. The extension is only tested on the JVM.
+**Current state (done for the local release setup).** The version is `1.0.0`. The build produces sources and Javadoc jars, sets `Automatic-Module-Name` on every published jar, flattens consumer-facing POMs, pins `project.build.outputTimestamp` for reproducible archives and ships a `release` profile that publishes the four artifacts. The extension is JVM-only: native image is explicitly unsupported and untested. Publishing still requires a repository URL supplied through `-Drelease.repository.url=...` and credentials for the target repository.
 
 **Work.**
 
@@ -159,6 +159,8 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 - Native-image support is either tested or explicitly unsupported in the docs and build metadata.
 
 ## 8. Production test suite (High)
+
+**Current state (in progress).** The suite covers AAD/tenant binding, rotation idempotence and concurrency (H2), input limits, key misconfiguration, non-empty schema (H2), typed errors, caller-managed transactions and named/migration datasources. Remaining gap: the CI database matrix (H2, PostgreSQL, MariaDB, MySQL, MSSQL, Oracle) can still be extended so every failure-mode test runs against every supported database.
 
 **Work.** Add focused tests for the failure modes this roadmap changes:
 

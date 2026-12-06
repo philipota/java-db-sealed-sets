@@ -29,7 +29,7 @@ The library uses JPA/Hibernate with Liquibase migrations and creates the configu
 table (`kv_secret_sets` by default) at startup. The suite contains **14 tests**.
 
 The POM is deliberately standalone: it does not inherit from the library parent and
-depends on `com.dbsealedsets:keyvaultdb:1.0.0-SNAPSHOT` (resolved from the local
+depends on `com.dbsealedsets:keyvaultdb:1.0.0` (resolved from the local
 repository). It imports the Quarkus 3.15.3 BOM and uses the Kotlin Maven plugin.
 
 ### PostgreSQL and MariaDB

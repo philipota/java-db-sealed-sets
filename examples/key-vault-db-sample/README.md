@@ -28,7 +28,7 @@ The library uses JPA/Hibernate with Liquibase migrations and creates the configu
 table (`kv_secret_sets` by default) at startup.
 
 The POM is deliberately standalone: it does not inherit from the library parent and
-depends on `com.dbsealedsets:keyvaultdb:1.0.0-SNAPSHOT` (resolved from the local
+depends on `com.dbsealedsets:keyvaultdb:1.0.0` (resolved from the local
 repository). It imports the Quarkus 3.15.3 BOM and sets the plugin versions itself
 (compiler 3.13.0, surefire 3.2.5, resources 3.3.1, quarkus-maven-plugin 3.15.3,
 antrun 3.1.0).

@@ -32,7 +32,7 @@ Then depend on the runtime extension (Quarkus pulls the deployment module automa
 <dependency>
   <groupId>com.dbsealedsets</groupId>
   <artifactId>keyvaultdb</artifactId>
-  <version>1.0.0-SNAPSHOT</version>
+  <version>1.0.0</version>
 </dependency>
 <!-- choose your JDBC driver -->
 <dependency>
