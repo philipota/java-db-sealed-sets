@@ -1,0 +1,29 @@
+databaseChangeLog:
+  # Portable schema for the secret-set table. Liquibase maps each logical type
+  # per dialect; no SQL statement and no dialect branch is authored by hand.
+  # Timestamps are stored as BIGINT Unix epoch microseconds (UTC).
+  - changeSet:
+      id: 1-create-secret-sets
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: ${table}
+            columns:
+              - column: {name: id, type: varchar(36), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: owner_id, type: varchar(36), constraints: {nullable: false}}
+              - column: {name: name, type: varchar(255), constraints: {nullable: false}}
+              - column: {name: key_version, type: int, constraints: {nullable: false}}
+              - column: {name: encrypted_blob, type: clob, constraints: {nullable: false}}
+              - column: {name: version, type: int, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: created_at, type: bigint, constraints: {nullable: false}}
+              - column: {name: updated_at, type: bigint, constraints: {nullable: false}}
+
+  - changeSet:
+      id: 2-owner-index
+      author: keyvaultdb
+      changes:
+        - createIndex:
+            indexName: ${index}
+            tableName: ${table}
+            columns:
+              - column: {name: owner_id}

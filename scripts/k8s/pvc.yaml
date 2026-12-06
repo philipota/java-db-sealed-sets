@@ -1,0 +1,26 @@
+# Portable storage for a single-instance demo data directory.
+#
+# ReadWriteOnce means the volume can be mounted by pods on ONE node only. That
+# is fine for one pod (scripts/start-podman.sh, the local demo) but it must NOT
+# be mounted by the multi-replica Deployment in deployment.yaml: the second
+# replica on another node would stay Pending / ContainerCreating while the
+# volume is attached elsewhere.
+#
+# The application is stateless (all state is in PostgreSQL), so the
+# multi-instance Deployment does not mount this claim. Keep it only for a
+# single-replica demo that needs a portable replacement for a hostPath; do not
+# replace it with a hostPath in a cluster.
+#
+# Kustomize/Helm may override the size and storageClassName (omitted here =>
+# cluster default StorageClass).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pgdata
+spec:
+  accessModes:
+    - ReadWriteOnce
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 1Gi

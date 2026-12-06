@@ -1,0 +1,128 @@
+---
+# Front matter is required so Jekyll compiles this file with Sass.
+---
+
+@import "minima";
+
+:root {
+  --jds-accent: #1f6feb;
+  --jds-accent-dark: #0b4fbe;
+  --jds-ink: #1f2328;
+  --jds-muted: #57606a;
+  --jds-surface: #f6f8fa;
+  --jds-border: #d0d7de;
+}
+
+body {
+  color: var(--jds-ink);
+}
+
+a {
+  color: var(--jds-accent);
+
+  &:hover {
+    color: var(--jds-accent-dark);
+  }
+}
+
+.wrapper {
+  max-width: 960px;
+}
+
+.site-header {
+  border-top: 5px solid var(--jds-accent);
+  border-bottom: 1px solid var(--jds-border);
+}
+
+.site-title,
+.site-title:visited {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.hero {
+  margin: 1.5rem 0 2.5rem;
+  padding: 2.2rem 1.6rem;
+  border: 1px solid var(--jds-border);
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at top right, rgba(31, 111, 235, 0.12), transparent 55%),
+    var(--jds-surface);
+  text-align: center;
+
+  h1 {
+    margin: 0 0 0.35rem;
+    font-size: 2.6rem;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+  }
+
+  .tagline {
+    margin: 0 auto 1.1rem;
+    max-width: 42rem;
+    color: var(--jds-muted);
+    font-size: 1.15rem;
+  }
+
+  .badges {
+    margin: 0;
+    line-height: 2;
+
+    img {
+      margin: 0 0.2rem;
+      vertical-align: middle;
+    }
+  }
+}
+
+.page-content {
+  padding: 1.5rem 0 3rem;
+
+  h2 {
+    margin-top: 2.4rem;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--jds-border);
+  }
+
+  h3 {
+    margin-top: 1.8rem;
+  }
+
+  table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    font-size: 0.94rem;
+  }
+
+  th {
+    background: var(--jds-surface);
+    text-align: left;
+  }
+
+  pre {
+    border: 1px solid var(--jds-border);
+    border-radius: 8px;
+  }
+
+  code {
+    font-size: 0.9em;
+  }
+
+  blockquote {
+    color: var(--jds-muted);
+    border-left: 4px solid var(--jds-accent);
+    background: var(--jds-surface);
+    padding: 0.6rem 1rem;
+  }
+}
+
+@media screen and (max-width: 600px) {
+  .hero {
+    padding: 1.6rem 1rem;
+
+    h1 {
+      font-size: 2rem;
+    }
+  }
+}

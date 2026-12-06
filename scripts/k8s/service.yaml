@@ -1,0 +1,23 @@
+# Stable in-cluster address in front of every Ready replica.
+#
+# No explicit namespace: the Service must live in the same namespace as the pods
+# it selects, so it inherits the caller's namespace (kubectl -n / Kustomize /
+# Helm) exactly like deployment.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: java-db-sealed-sets
+spec:
+  type: ClusterIP
+  selector:
+    app: java-db-sealed-sets
+  # Default and stated explicitly: pods that fail their readinessProbe are NOT
+  # published as endpoints, so a rolling update (maxUnavailable: 0) never sends
+  # traffic to a starting or unhealthy replica. Set it to true only for
+  # StatefulSet-style peer discovery, which this app does not need.
+  publishNotReadyAddresses: false
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP

@@ -1,0 +1,12 @@
+name: "Key Vault DB"
+description: "Inject KeyVaultDb to store and read encrypted sets of secrets in a relational database."
+metadata:
+  keywords:
+    - "key-vault-db"
+    - "secrets"
+    - "encryption"
+    - "tink"
+  status: "experimental"
+  config:
+    - "quarkus.key-vault-db."
+  requires-quarkus-core: "[3.15,)"

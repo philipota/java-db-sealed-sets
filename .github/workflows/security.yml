@@ -1,0 +1,120 @@
+name: Security
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+jobs:
+  gitleaks:
+    name: security / gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  semgrep:
+    name: security / semgrep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # returntocorp/semgrep-action@v1 is deprecated and no longer maintained;
+      # invoke the CLI directly so the job is reproducible.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Semgrep
+        run: pip install semgrep
+      - name: Run Semgrep
+        run: |
+          semgrep scan \
+            --config=p/java \
+            --config=p/owasp-top-ten \
+            --error \
+            --metrics=off \
+            --sarif \
+            --output=semgrep.sarif \
+            .
+      - name: Upload Semgrep SARIF
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: ignore
+
+  dependency-check:
+    name: security / dependency-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: OWASP Dependency-Check
+        # Non-blocking on purpose: this action bundles a container that runs the
+        # scanner with `--noupdate`, so it never downloads the NVD dataset and
+        # fails (or reports nothing) without a local cache. Its action.yml also
+        # exposes no `nvdApiKey` input, so a key cannot be wired in here.
+        # TODO: replace with a direct CLI run (`--nvdApiKey`, `--failOnCVSS 7`)
+        #       once an NVD key/feed is available, then drop continue-on-error.
+        continue-on-error: true
+        uses: dependency-check/Dependency-Check_Action@75ba02d6183445fe0761d26e836bde58b1560600 # 1.1.0
+        with:
+          project: java-db-sealed-sets
+          path: .
+          # This action only exposes `project`, `path`, `format` (single value)
+          # and `others` (free-form trailing CLI args); it has no
+          # `failBuildOnCVSS` input, no multi-format input and no `javaVersion`
+          # input. OWASP Dependency-Check itself supports `--failOnCVSS 7` and
+          # repeated `--format` flags, but wiring them through `others` is
+          # unreliable (the value is passed as a single argv token), so they are
+          # documented here instead:
+          # TODO: migrate to an action exposing failBuildOnCVSS and format: HTML,JSON,
+          #       or invoke the OWASP CLI directly with:
+          #         --failOnCVSS 7 --format HTML --format JSON
+          format: HTML
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dependency-check-report
+          path: reports
+
+  trivy-image:
+    name: security / trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build container image
+        # The image build skips tests, JaCoCo and test-key generation
+        # (see Containerfile), so it does not depend on jacoco.exec or openssl.
+        run: docker build -f Containerfile -t java-db-sealed-sets:ci .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: java-db-sealed-sets:ci
+          severity: CRITICAL,HIGH
+          # Advisory only: this scan reports but does not fail the build.
+          # CVEs in the base image must not block a pull request; they are
+          # tracked through the SARIF artifact and are handled by
+          # updating the base image (Containerfile), not by the PR author.
+          # Unfixed (no available patch) issues are ignored to avoid noise from
+          # upstream-only advisories, but must be tracked separately.
+          ignore-unfixed: true
+          exit-code: "0"
+          format: 'sarif'
+          output: 'trivy.sarif'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: trivy-sarif
+          path: trivy.sarif
+          if-no-files-found: ignore

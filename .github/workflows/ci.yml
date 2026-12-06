@@ -1,0 +1,292 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and install library
+        # The Quarkus extension is resolved as a jar during the REST example's
+        # code generation, which does not use the reactor workspace. Install
+        # core/jpa/quarkus first so a fresh runner can resolve it.
+        run: ./mvnw -B -f lib/pom.xml clean install
+
+      - name: Build and test
+        # Aggregate reactor: lib (already installed) then the examples.
+        run: ./mvnw -B test
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surefire-reports
+          path: |
+            lib/**/target/surefire-reports
+            examples/**/target/surefire-reports
+          if-no-files-found: ignore
+
+  db-tests:
+    name: rest / ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [h2, postgresql, mariadb, mysql]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: secrets
+          POSTGRES_PASSWORD: secrets
+          POSTGRES_DB: secrets
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U secrets"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_USER: secrets
+          MARIADB_PASSWORD: secrets
+          MARIADB_DATABASE: secrets
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: secrets
+          MYSQL_USER: secrets
+          MYSQL_PASSWORD: secrets
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and install library
+        # The REST example consumes com.dbsealedsets:keyvaultdb from the local
+        # repository, so install the reactor artefacts before running it with -f.
+        run: ./mvnw -B -f lib/pom.xml clean install
+
+      - name: Run database tests
+        run: CI=true DBS=${{ matrix.db }} MVN_CMD=mvn ./scripts/test-all-dbs.sh
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surefire-reports-${{ matrix.db }}
+          path: |
+            examples/key-vault-db-rest/target/surefire-reports-${{ matrix.db }}
+            examples/key-vault-db-rest/target/surefire-reports
+          if-no-files-found: ignore
+
+  key-vault-db-tests:
+    name: sample / ${{ matrix.db-kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: h2
+            db-kind: h2
+            jdbc-url: "jdbc:h2:mem:kv;DB_CLOSE_DELAY=-1"
+            username: sa
+            password: ""
+          - db: postgres
+            db-kind: postgresql
+            jdbc-url: "jdbc:postgresql://localhost:5432/secrets"
+            username: secrets
+            password: secrets
+          - db: mariadb
+            db-kind: mariadb
+            jdbc-url: "jdbc:mariadb://localhost:3306/secrets"
+            username: secrets
+            password: secrets
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: secrets
+          POSTGRES_PASSWORD: secrets
+          POSTGRES_DB: secrets
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U secrets"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_USER: secrets
+          MARIADB_PASSWORD: secrets
+          MARIADB_DATABASE: secrets
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and install library
+        run: ./mvnw -B -f lib/pom.xml clean install
+
+      - name: Build and test sample application (${{ matrix.db }})
+        run: >
+          mvn -B -f examples/key-vault-db-sample/pom.xml clean test
+          -Dquarkus.datasource.db-kind="${{ matrix.db-kind }}"
+          -Dquarkus.datasource.jdbc.url="${{ matrix.jdbc-url }}"
+          -Dquarkus.datasource.username="${{ matrix.username }}"
+          -Dquarkus.datasource.password="${{ matrix.password }}"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: key-vault-db-surefire-reports-${{ matrix.db }}
+          path: |
+            lib/**/target/surefire-reports
+            examples/key-vault-db-sample/target/surefire-reports
+          if-no-files-found: ignore
+
+  key-vault-db-tests-extended:
+    name: sample / ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [mysql, mssql, oracle]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and install library
+        run: ./mvnw -B -f lib/pom.xml clean install
+
+      - name: Run extended database tests (${{ matrix.db }})
+        run: DBS=${{ matrix.db }} CI=false ./scripts/test-keyvaultdb-all-dbs.sh
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: key-vault-db-extended-surefire-reports-${{ matrix.db }}
+          path: |
+            lib/**/target/surefire-reports
+            examples/key-vault-db-sample/target/surefire-reports
+          if-no-files-found: ignore
+
+  db-tests-extended:
+    name: rest / ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [mssql, oracle]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and install library
+        run: ./mvnw -B -f lib/pom.xml clean install
+
+      - name: Run extended database tests (${{ matrix.db }})
+        run: CI=false DBS=${{ matrix.db }} MVN_CMD=mvn ./scripts/test-all-dbs.sh
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surefire-reports-rest-${{ matrix.db }}
+          path: |
+            examples/key-vault-db-rest/target/surefire-reports-${{ matrix.db }}
+            examples/key-vault-db-rest/target/surefire-reports
+          if-no-files-found: ignore
+

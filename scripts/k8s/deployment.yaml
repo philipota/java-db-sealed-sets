@@ -1,0 +1,155 @@
+# Multi-instance Deployment for a real cluster (2 replicas by default).
+#
+# Single-instance vs multi-instance:
+#   - scripts/start-podman.sh is a SINGLE-INSTANCE demo. `podman kube play`
+#     creates exactly one pod and ignores `replicas`/`strategy`; it exists to
+#     exercise the manifest locally, not to run a cluster.
+#   - This manifest is the multi-instance path. Replicas are stateless: they
+#     share the managed PostgreSQL database (no in-pod Postgres, no local
+#     state) and the same Secret key material, so any replica can serve any
+#     request. Rolling updates rely on the readiness probe as the traffic gate.
+#
+# No explicit `metadata.namespace` here or in the sibling manifests: every
+# object lands in the namespace chosen by the caller (`kubectl -n ...`,
+# Kustomize `namespace:` or Helm), which keeps names/namespaces consistent.
+#
+# Apply order: secrets (db-credentials, master-keys) -> deployment.yaml
+# -> service.yaml -> pdb.yaml -> networkpolicy.yaml. pvc.yaml is optional and
+# not consumed by this Deployment (see its header).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: java-db-sealed-sets
+spec:
+  replicas: 2
+  # Zero-downtime rollout: never remove a Ready replica before its replacement
+  # is Ready (maxUnavailable: 0), and add at most one extra pod at a time.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  # Keep a new replica out of rotation for a few seconds after it reports Ready
+  # so a flapping pod does not receive traffic during a rollout.
+  minReadySeconds: 5
+  selector:
+    matchLabels: { app: java-db-sealed-sets }
+  template:
+    metadata:
+      labels: { app: java-db-sealed-sets }
+    spec:
+      # Give Quarkus enough time to finish in-flight requests on SIGTERM.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      # Spread replicas across nodes so losing one node cannot take the whole
+      # workload down. Both constraints are soft (ScheduleAnyway / preferred):
+      # a single-node cluster (kind, minikube, CI) still schedules every replica
+      # instead of leaving pods Pending. On multi-node clusters, topology spread
+      # keeps one replica per node and the anti-affinity term is the tie-breaker.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: java-db-sealed-sets }
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app: java-db-sealed-sets }
+      containers:
+        # NOTE: No in-pod Postgres sidecar. In production the database MUST be a
+        # managed service (e.g. RDS/Cloud SQL) reached over the network; do not
+        # co-locate Postgres in this pod. Every replica connects to that same
+        # database, which is what makes the workload horizontally scalable.
+        # UID/GID default to 10001; Kustomize/Helm can override these values.
+        - name: app
+          image: java-db-sealed-sets:1.0.0
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+            readOnlyRootFilesystem: true
+          # Direct start: no sleep, readiness probe gates traffic instead.
+          command: ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/quarkus-app/quarkus-run.jar"]
+          ports:
+            - containerPort: 8080
+          env:
+            # Default only: override DB_HOST at deploy time via a ConfigMap
+            # (envFrom / configMapKeyRef), a Kustomize patch or Helm values.
+            # All replicas must point at the SAME managed database.
+            # Kustomize/Helm can also override UID/GID, image and resources.
+            - name: DB_HOST
+              value: "localhost"
+            - name: QUARKUS_DATASOURCE_JDBC_URL
+              # $(DB_HOST) is expanded by Kubernetes from the env var above;
+              # no unresolved placeholder remains in the manifest.
+              value: "jdbc:postgresql://$(DB_HOST):5432/secrets"
+            - name: QUARKUS_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: username
+            - name: QUARKUS_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: password
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
+          livenessProbe:
+            httpGet:
+              path: /q/health/live
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            # Service endpoints are only populated for Ready pods, so this probe
+            # is the actual traffic gate for initial start and rolling updates.
+            httpGet:
+              path: /q/health/ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: master-keys
+              mountPath: /secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            # Deliberately NO pgdata PVC mount: it is ReadWriteOnce (one node)
+            # and unused by the app, so mounting it in N replicas would pin the
+            # rollout to a single node and leave the other replica unstartable.
+            # The PVC stays in pvc.yaml for the single-instance demo; see its
+            # header before re-adding a mount here.
+      volumes:
+        - name: master-keys
+          # master-keys Secret must provide master-key-v*.bin and ML-DSA-65 PQ files
+          # (pq-private-key.bin, pq-public-key.bin); never store key material in this manifest.
+          secret:
+            secretName: master-keys
+            defaultMode: 0440
+        - name: tmp
+          emptyDir: {}

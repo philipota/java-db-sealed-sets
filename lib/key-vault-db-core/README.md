@@ -1,0 +1,43 @@
+# key-vault-db-core
+
+Pure Java API for the Key Vault DB library. This module has **no Quarkus, no JPA, no JDBC and no Liquibase** dependency. Its only compile dependency is Google Tink (the `Aead` type exposed by `KeyProvider`). It defines the contract that the other modules implement.
+
+## What it contains
+
+| Type | Role |
+|---|---|
+| `KeyVaultDb` | The main interface: create/read/update/delete/list/count encrypted secret sets. |
+| `SecretSetInfo` | Metadata record returned by `listSets` (`id`, `name`, `keyVersion`, `createdAt`, `updatedAt`) — never the ciphertext. |
+| `KeyProvider` | Supplies the current and previous Tink `Aead` instances and resolves a key by version. |
+| `KeyVaultTableName` | Validates and builds the physical table/index name from a prefix, an optional schema and a database kind. |
+| `KeyVaultDbException` | Runtime exception used by the library for stable, non-sensitive error messages. |
+| `UuidV7` | Generates UUIDv7 identifiers for new sets. |
+
+## API
+
+```java
+public interface KeyVaultDb {
+    UUID createSet(UUID ownerId, String name, Map<String, String> secrets);
+    Map<String, String> readSet(UUID ownerId, UUID setId);
+    void updateSet(UUID ownerId, UUID setId, Map<String, String> secrets);
+    void updateEntry(UUID ownerId, UUID setId, String key, String value);
+    void deleteEntry(UUID ownerId, UUID setId, String key); // missing entry is a no-op
+    void deleteSet(UUID ownerId, UUID setId);
+    List<SecretSetInfo> listSets(UUID ownerId);             // metadata only
+    long countSets(UUID ownerId);
+}
+```
+
+## Security model (contract)
+
+- A secret set is bound to an owner: implementations encrypt/decrypt with AAD derived from `ownerId` and `setId`, so a row cannot be read under another owner.
+- `readSet` / mutations fail with a stable "not found or access denied" style error when the set does not belong to the owner.
+- `listSets` returns metadata only, never secrets.
+
+## Build & tests
+
+```bash
+./mvnw -f lib/key-vault-db-core/pom.xml clean test
+```
+
+The module has **6** unit tests (`KeyVaultTableNameTest`) covering table-name validation and identifier rules.

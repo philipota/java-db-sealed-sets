@@ -1,0 +1,79 @@
+site_name: java-db-sealed-sets
+site_description: >-
+  A Java 17 / Quarkus library and REST example that stores secret sets
+  encrypted with AES-256-GCM in PostgreSQL, MariaDB, MySQL, H2, SQL Server,
+  Oracle using JPA/Hibernate and Liquibase.
+site_url: https://philipota.github.io/java-db-sealed-sets/
+docs_dir: docs
+repo_url: https://github.com/philipota/java-db-sealed-sets
+repo_name: philipota/java-db-sealed-sets
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.instant
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.select
+    - content.tabs.link
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+      linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          # Not "mermaid": Material's own handler would render the block into a
+          # closed shadow root before mermaid-zoom.js can attach its toolbar.
+          class: mermaid-source
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: ignore
+    absolute_links: relative_to_docs
+    unrecognized_links: ignore
+
+plugins:
+  - search
+extra_javascript:
+  - https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js
+  - assets/js/mermaid-zoom.js
+
+extra_css:
+  - assets/css/mermaid-tools.css

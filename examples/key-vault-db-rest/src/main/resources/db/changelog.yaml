@@ -1,0 +1,150 @@
+databaseChangeLog:
+  # Portable application schema. Liquibase maps each logical type per dialect;
+  # no SQL statement and no DB-specific branch is authored by hand. The
+  # key-vault table itself is owned by the keyvaultdb extension, not this file.
+  # All timestamps are stored as BIGINT Unix epoch microseconds (UTC); the API
+  # still exposes ISO-8601 values.
+  - changeSet:
+      id: 1-owners
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: owners
+            columns:
+              - column: {name: id, type: varchar(36), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: created_at, type: bigint, constraints: {nullable: false}}
+              - column: {name: token_version, type: int, constraints: {nullable: false}}
+              - column: {name: last_token_issued_at, type: bigint}
+
+  - changeSet:
+      id: 1-owners-index
+      author: keyvaultdb
+      changes:
+        - createIndex:
+            indexName: idx_owners_created_at
+            tableName: owners
+            columns:
+              - column: {name: created_at}
+
+  - changeSet:
+      id: 2-audit-log
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: audit_log
+            columns:
+              - column: {name: id, type: varchar(36), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: occurred_at, type: bigint, constraints: {nullable: false}}
+              - column: {name: actor_owner_id, type: varchar(36), constraints: {nullable: false}}
+              - column: {name: target_owner_id, type: varchar(36), constraints: {nullable: false}}
+              - column: {name: set_id, type: varchar(36)}
+              - column: {name: action, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: key_name, type: varchar(128)}
+              - column: {name: success, type: boolean, constraints: {nullable: false}}
+              - column: {name: detail, type: varchar(1024)}
+
+  - changeSet:
+      id: 2-audit-log-indexes
+      author: keyvaultdb
+      changes:
+        - createIndex:
+            indexName: idx_audit_actor
+            tableName: audit_log
+            columns:
+              - column: {name: actor_owner_id}
+              - column: {name: occurred_at}
+        - createIndex:
+            indexName: idx_audit_target
+            tableName: audit_log
+            columns:
+              - column: {name: target_owner_id}
+              - column: {name: occurred_at}
+        - createIndex:
+            indexName: idx_audit_set
+            tableName: audit_log
+            columns:
+              - column: {name: set_id}
+
+  - changeSet:
+      id: 3-revoked-tokens
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: revoked_tokens
+            columns:
+              - column: {name: jti, type: varchar(64), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: revoked_at, type: bigint, constraints: {nullable: false}}
+              - column: {name: expires_at, type: bigint, constraints: {nullable: false}}
+
+  - changeSet:
+      id: 3-revoked-tokens-index
+      author: keyvaultdb
+      changes:
+        - createIndex:
+            indexName: idx_revoked_tokens_expires
+            tableName: revoked_tokens
+            columns:
+              - column: {name: expires_at}
+
+  - changeSet:
+      id: 4-token-revocation-state
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: token_revocation_state
+            columns:
+              - column: {name: id, type: int, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: admin_revoked_before, type: bigint}
+
+  - changeSet:
+      id: 5-owner-refresh-tokens
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: owner_refresh_tokens
+            columns:
+              - column: {name: id, type: varchar(36), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: owner_id, type: varchar(36), constraints: {nullable: false}}
+              - column: {name: token_hash, type: varchar(64), constraints: {nullable: false, unique: true, uniqueConstraintName: uq_refresh_token_hash}}
+              - column: {name: token_version, type: int, constraints: {nullable: false}}
+              - column: {name: issued_at, type: bigint, constraints: {nullable: false}}
+              - column: {name: expires_at, type: bigint, constraints: {nullable: false}}
+              - column: {name: revoked_at, type: bigint}
+              - column: {name: replaced_by, type: varchar(36)}
+              - column: {name: used_at, type: bigint}
+
+  - changeSet:
+      id: 5-owner-refresh-tokens-indexes
+      author: keyvaultdb
+      changes:
+        - createIndex:
+            indexName: idx_refresh_tokens_owner
+            tableName: owner_refresh_tokens
+            columns:
+              - column: {name: owner_id}
+        - createIndex:
+            indexName: idx_refresh_tokens_expires
+            tableName: owner_refresh_tokens
+            columns:
+              - column: {name: expires_at}
+
+  - changeSet:
+      id: 6-rate-limit-counters
+      author: keyvaultdb
+      changes:
+        - createTable:
+            tableName: rate_limit_counters
+            columns:
+              - column: {name: principal, type: varchar(160), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: window_start, type: bigint, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: request_count, type: int, constraints: {nullable: false}}
+
+  - changeSet:
+      id: 6-rate-limit-counters-index
+      author: keyvaultdb
+      changes:
+        - createIndex:
+            indexName: idx_rate_limit_window
+            tableName: rate_limit_counters
+            columns:
+              - column: {name: window_start}

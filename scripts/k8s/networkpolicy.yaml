@@ -1,0 +1,71 @@
+# Default-deny ingress/egress for the app except the flows below.
+# Apply in the same namespace as the Deployment (and its Service).
+#
+# Multi-instance: the podSelector matches every replica, so a single policy
+# covers the whole Deployment. Replicas never talk to each other (shared state
+# lives in PostgreSQL), hence there is no pod-to-pod ingress rule here; the only
+# ingress is from the ingress controller, which routes through the Service once
+# a pod is Ready.
+#
+# TEMPLATE: DB_CIDR, DNS_CIDR, INGRESS_NAMESPACE and KUBE_DNS_NAMESPACE are
+# substituted at runtime by scripts/start-podman.sh with the addresses and
+# namespace names of the machine running Podman. Do not apply this file with
+# unresolved placeholders; for a real cluster, render the same values with
+# Kustomize/Helm (host IPs here are only meaningful for the local Podman run).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: java-db-sealed-sets
+spec:
+  podSelector:
+    matchLabels: { app: java-db-sealed-sets }
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Only the ingress controller may reach the HTTP port. Adapt the labels to
+    # your controller (here: ingress-nginx) via Kustomize/Helm if different.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: __INGRESS_NAMESPACE__
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # In-cluster DNS: kube-dns / CoreDNS pods in kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: __KUBE_DNS_NAMESPACE__
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Upstream DNS resolver on the Podman host (or the configured resolver CIDR).
+    - to:
+        - ipBlock:
+            cidr: __DNS_CIDR__
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Managed PostgreSQL on the host network. The cloud metadata endpoint is
+    # explicitly excluded; keep that exception when overriding the DB CIDR.
+    - to:
+        - ipBlock:
+            cidr: __DB_CIDR__
+            except:
+              - 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 5432

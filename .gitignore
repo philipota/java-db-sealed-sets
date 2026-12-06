@@ -1,0 +1,50 @@
+# Maven / Quarkus
+target/
+.mvn/wrapper/maven-wrapper.jar
+*.jar
+*.war
+*.class
+
+# Secrets / keys (never commit)
+/secrets/
+secret.yaml
+k8s/secret.yaml
+*.pem
+*.key
+*.p12
+*.jks
+master-key*
+*.b64
+**/dev-master-key.b64
+.env
+# No key is committed by default. If a test public key is truly needed,
+# force-add that single file explicitly: git add -f path/to/public-key.pem
+
+# Databases
+*.db
+*.mv.db
+
+# Podman/Postgres data (generated, not committed)
+/data/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# Red Hat / Quarkus tooling
+.redhat/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# MkDocs build output
+/site/
+_site/
+
+# OpenCode local config and pycache
+
+.opencode/
+opencode/

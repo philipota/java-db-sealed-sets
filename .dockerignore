@@ -1,0 +1,24 @@
+# Never send secrets or generated key material to the image build context.
+# Only the repository-root secrets/ directory is ignored: the application
+# package com/dbsealedsets/secrets/ is source code and must stay in context.
+/secrets/
+*.pem
+*.key
+*.p12
+*.jks
+dev-master-key*
+secret.yaml
+k8s/secret.yaml
+
+# Generated build output and local data
+target/
+data/
+*.db
+*.mv.db
+
+# VCS and local tooling
+.git/
+.gitignore
+opencode/
+.opencode/
+.mvn/wrapper/

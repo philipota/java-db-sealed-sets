@@ -1,0 +1,16 @@
+# Voluntary-disruption budget for the multi-replica Deployment.
+#
+# maxUnavailable: 1 keeps at least replicas-1 pods Ready during node drains and
+# rolling maintenance. It requires replicas >= 2 (deployment.yaml uses 2), so a
+# drain can evict one pod while the other keeps serving. The previous
+# minAvailable: 1 was paired with replicas: 1, where it left no evictable pod
+# and blocked every drain; maxUnavailable also avoids hard-coding the replica
+# count into the budget. Keep maxUnavailable below replicas if you scale down.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: java-db-sealed-sets
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app: java-db-sealed-sets }

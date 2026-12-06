@@ -1,0 +1,90 @@
+/* Mermaid diagram toolbar + lightbox for MkDocs Material */
+.mermaid-block {
+  position: relative;
+  margin: 1rem 0;
+}
+
+.mermaid-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.mermaid-toolbar button {
+  padding: 0.25rem 0.55rem;
+  font-size: 0.75rem;
+  border: 1px solid var(--md-default-fg-color--lightest, #d0d7de);
+  border-radius: 6px;
+  background: var(--md-default-bg-color, #ffffff);
+  color: var(--md-default-fg-color, #1f2328);
+  cursor: pointer;
+}
+
+.mermaid-toolbar button:hover {
+  background: var(--md-default-fg-color--lightest, #f6f8fa);
+}
+
+.mermaid-toolbar button:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color, #1f6feb);
+  outline-offset: 2px;
+}
+
+.mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.mermaid-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.75);
+  padding: 1.5rem;
+}
+
+.mermaid-modal .modal-content {
+  max-width: 95vw;
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.mermaid-modal .modal-content svg {
+  max-width: 95vw;
+  max-height: 90vh;
+}
+
+.mermaid-modal-canvas {
+  position: relative;
+  width: 95vw;
+  height: 90vh;
+  overflow: hidden;
+}
+
+.mermaid-modal-canvas svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.mermaid-modal-close,
+.mermaid-modal .modal-close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  z-index: 1;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid #ffffff;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.mermaid-modal-close:focus-visible,
+.mermaid-modal .modal-close:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
