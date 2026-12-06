@@ -10,8 +10,9 @@ Quarkus extension that wires the JPA-backed Key Vault DB into a Quarkus applicat
 
 - A CDI `KeyVaultDb` bean backed by `JpaKeyVaultDb` (JPA/Hibernate, `EntityManager`).
 - `FileKeyProvider` — loads the current (and optional previous) AES-256 master key from a file (32 raw bytes or base64 text decoding to 32 bytes), rejects identical current/previous key material and exposes a non-secret SHA-256 fingerprint per version.
-- `KeyVaultDbConfig` — maps `quarkus.key-vault-db.*` configuration, including the schema-management mode and migration lock/retry settings.
-- Naming-strategy/schema bootstrap integration — applies the configured table prefix and schema.
+- `KeyVaultDbConfig` — maps the runtime `quarkus.key-vault-db.*` configuration (master keys, schema-management mode and migration lock/retry settings).
+- `KeyVaultDbBuildTimeConfig` — maps the build-time-fixed `quarkus.key-vault-db.table-prefix` and `.schema`.
+- Naming-strategy/schema integration — composes with the application's physical naming strategy and applies the configured table prefix and real schema identifier.
 - A Quarkus build step (`KeyVaultDbProcessor`) that registers the runtime beans for Arc/Jandex.
 
 The runtime depends on `quarkus-arc`, `quarkus-agroal`, `quarkus-hibernate-orm`, the JPA module (Liquibase) and the core module (Tink). **The JDBC driver is the consuming application's responsibility** (for example `quarkus-jdbc-postgresql`).
@@ -52,6 +53,7 @@ quarkus.key-vault-db.previous-key-path=/secrets/master-key-v1.bin
 quarkus.key-vault-db.current-version=1
 
 # Physical table: [schema.]<table-prefix>secret_sets
+# table-prefix and schema are FIXED AT BUILD TIME.
 quarkus.key-vault-db.table-prefix=kv_
 quarkus.key-vault-db.schema=
 
@@ -67,13 +69,28 @@ quarkus.key-vault-db.migration-attempts=3
 | `quarkus.key-vault-db.master-key-path` | yes | — | Current master key file (32 raw bytes or base64 of 32 bytes). Used for writes. |
 | `quarkus.key-vault-db.previous-key-path` | no | empty | Previous key, only for rows whose `key_version = current-version - 1`. Must differ from the current key. |
 | `quarkus.key-vault-db.current-version` | no | `1` | Logical version written to new/updated rows. |
-| `quarkus.key-vault-db.table-prefix` | no | `kv_` | Prefix of the physical table. Must match `^[A-Za-z_][A-Za-z0-9_]*$`. |
-| `quarkus.key-vault-db.schema` | no | empty | Optional SQL schema (must already exist). Must match `^[A-Za-z_][A-Za-z0-9_]*$` when set. |
+| `quarkus.key-vault-db.table-prefix` | no | `kv_` | Prefix of the physical table. Must match `^[A-Za-z_][A-Za-z0-9_]*$`. **Fixed at build time**; changing it requires a rebuild. |
+| `quarkus.key-vault-db.schema` | no | empty | Optional SQL schema (must already exist). Must match `^[A-Za-z_][A-Za-z0-9_]*$` when set. **Fixed at build time**; changing it requires a rebuild. |
 | `quarkus.key-vault-db.schema-management` | no | `validate` | `none`, `validate` or `migrate`. Any other value fails startup with `VALIDATION`. |
 | `quarkus.key-vault-db.migration-lock-wait-seconds` | no | `30` | How long `migrate` waits for the Liquibase changelog lock. Liquibase stores this in whole minutes, so the value is rounded up (30 s waits one minute). |
 | `quarkus.key-vault-db.migration-attempts` | no | `3` | Maximum attempts for a transient Liquibase failure, with a 1 s backoff between attempts. The final failure is a `TRANSIENT` error. |
 
 A missing, unreadable or wrongly sized key fails startup with the generic message `Master key unavailable` (no key material is logged). If the current and previous key files contain identical material, startup fails with `current and previous master keys must differ`.
+
+### Build-time-fixed prefix and schema
+
+`quarkus.key-vault-db.table-prefix` and `quarkus.key-vault-db.schema` are `BUILD_AND_RUN_TIME_FIXED`. The physical table and schema are baked into Hibernate metadata during static initialization, so the build and the runtime must agree. Changing either value requires a rebuild; a runtime-only override would leave Hibernate and the Liquibase migrator targeting different tables. The extension validates both values when it creates the `KeyVaultTableName` bean.
+
+### Naming strategy delegation
+
+The extension contributes `KeyVaultNamingStrategy` for the default persistence unit, but it **composes with, rather than replaces**, an application physical naming strategy:
+
+- It resolves the application strategy from `quarkus.hibernate-orm.physical-naming-strategy`, falling back to the `hibernate.physical_naming_strategy` system property and then to Hibernate's `PhysicalNamingStrategyStandardImpl`.
+- Only the logical key-vault table (`secret_sets`) is rewritten to `<table-prefix>secret_sets`; every other table, column, sequence, catalog and (when no schema is configured) schema name is passed to the application strategy unchanged.
+- A configured schema is applied through `toPhysicalSchemaName` as a real schema identifier. It is no longer folded into the table name as `schema.table`.
+- A configured strategy class that cannot be instantiated with a no-arg constructor fails startup with a clear `IllegalStateException`; there is no silent fallback. A strategy that is itself a `KeyVaultNamingStrategy` is rejected to prevent recursion.
+
+A physical naming strategy configured **only in `persistence.xml`** is not visible to this resolver, because Quarkus/Hibernate static initialization does not expose it through MicroProfile Config. Configure it with `quarkus.hibernate-orm.physical-naming-strategy` if you need the key-vault strategy to delegate to it.
 
 ### Schema-management modes
 
@@ -111,7 +128,7 @@ db.deleteSet(ownerId, setId);
 
 - Liquibase manages the library schema with the **`keyvaultdb_changelog`** table for the default `kv_secret_sets` table; custom prefixes/schemas get a derived per-table changelog table. The changelog is applied only in `migrate` mode and checked in `validate` mode.
 - Changelog: `classpath:db/keyvaultdb/changelog.yaml`; the library ships one declarative changelog applied to six db-kinds (`h2`, `mariadb`, `mssql`, `mysql`, `oracle`, `postgresql`).
-- The configured schema is **not** created by the library, even with `migrate`; create it beforehand if you set one.
+- The configured schema is **not** created by the library, even with `migrate`; create it beforehand if you set one. `table-prefix`/`schema` are fixed at build time, so the migrator and Hibernate always target the same physical `[schema.]<prefix>secret_sets` table.
 - UUIDs are stored as `VARCHAR(36)`. The entity uses an optimistic `@Version` column.
 
 ## Notes

@@ -7,6 +7,12 @@ import java.util.regex.Pattern;
 /**
  * Builds the physical table, schema and index names for the secret-set store.
  *
+ * <p>The database kind is normalized from common aliases ({@code postgres},
+ * {@code pgsql}, {@code sqlserver}). An unknown kind is rejected with a
+ * {@link KeyVaultErrorCode#VALIDATION} error instead of silently assuming
+ * PostgreSQL, so a misconfigured datasource cannot produce a table that differs
+ * from the one the migrator targets.
+ *
  * <p>Every identifier authored by the project is capped at
  * {@value #MAX_IDENTIFIER_LENGTH} characters so the same configuration is valid
  * on every supported database. The tightest historical limit is older Oracle
@@ -20,6 +26,9 @@ public class KeyVaultTableName {
     public static final int MAX_IDENTIFIER_LENGTH = 30;
 
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+
+    private static final Set<String> SUPPORTED_DB_KINDS = Set.of(
+            "postgresql", "h2", "mariadb", "mysql", "mssql", "oracle");
 
     private final String table;
     private final String tableName;
@@ -110,8 +119,10 @@ public class KeyVaultTableName {
         if ("sqlserver".equals(kind)) {
             kind = "mssql";
         }
-        if (!Set.of("postgresql", "h2", "mariadb", "mysql", "mssql", "oracle").contains(kind)) {
-            kind = "postgresql";
+        if (!SUPPORTED_DB_KINDS.contains(kind)) {
+            throw new KeyVaultDbException(KeyVaultErrorCode.VALIDATION,
+                    "Unsupported database kind for Key Vault DB: "
+                    + "expected one of postgresql, mariadb, h2, mysql, mssql, oracle");
         }
         return kind;
     }

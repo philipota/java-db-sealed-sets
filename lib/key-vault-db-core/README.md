@@ -53,4 +53,4 @@ All public methods are `@Transactional` with `REQUIRED` propagation in the JPA i
 ./mvnw -f lib/key-vault-db-core/pom.xml clean test
 ```
 
-The module has **6** unit tests (`KeyVaultTableNameTest`) covering table-name validation and identifier rules.
+The module has **7** unit tests (`KeyVaultTableNameTest`) covering table-name validation, db-kind rejection and identifier rules.

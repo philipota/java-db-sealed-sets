@@ -10,7 +10,7 @@ JPA/Hibernate implementation of the `key-vault-db-core` API. It stores each secr
 | `SecretSetEntity` | JPA entity mapped to the configured table (`kv_secret_sets` by default). |
 | `SecretCodec` | Versioned binary encoding of the `Map<String,String>` payload and the AAD construction. |
 | `KeyVaultValidation` | Package-private input validation shared by the implementation and the codec. |
-| `KeyVaultNamingStrategy` | Hibernate physical naming strategy that applies the configured table prefix/schema. |
+| `KeyVaultNamingStrategy` | Hibernate physical naming strategy that applies the configured table prefix/schema and delegates every other name to the application strategy. |
 | `KeyVaultSchemaMigrator` | Applies the Liquibase changelog for the selected table and schema. |
 
 ## How it works
@@ -48,4 +48,4 @@ The physical table name is `[schema.]<table-prefix>secret_sets` (validated by `K
 ./mvnw -f lib/key-vault-db-jpa/pom.xml clean test
 ```
 
-The module has **28** tests: 15 in `JpaKeyVaultDbTest` (running against H2 with Liquibase migrations, including validation, byte-based names, paging, rotation and AAD binding), 9 in `SecretCodecTest` (new and legacy formats plus malformed payloads), 3 in `PersistenceErrorTranslationTest`, and 1 in `ChangelogNamingTest` (portable identifier validation for the changelog).
+The module has **37** tests: 15 in `JpaKeyVaultDbTest` (running against H2 with Liquibase migrations, including validation, byte-based names, paging, rotation and AAD binding), 9 in `SecretCodecTest` (new and legacy formats plus malformed payloads), 3 in `PersistenceErrorTranslationTest`, 3 in `KeyVaultSchemaMigratorTest`, 6 in `KeyVaultNamingStrategyTest` (prefix/schema mapping, delegate composition and no-arg resolution), and 1 in `ChangelogNamingTest` (portable identifier validation for the changelog).

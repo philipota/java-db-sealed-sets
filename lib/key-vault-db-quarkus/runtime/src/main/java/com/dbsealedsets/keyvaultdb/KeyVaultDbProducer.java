@@ -23,8 +23,8 @@ public class KeyVaultDbProducer {
 
     @Produces
     @Singleton
-    public KeyVaultTableName keyVaultTableName(KeyVaultDbConfig config) {
-        return new KeyVaultTableName(config.tablePrefix().orElse("kv_"),
-                config.schema().orElse(""), dbKind);
+    public KeyVaultTableName keyVaultTableName(KeyVaultDbBuildTimeConfig buildTimeConfig) {
+        return new KeyVaultTableName(buildTimeConfig.tablePrefix().orElse("kv_"),
+                buildTimeConfig.schema().orElse(""), dbKind);
     }
 }

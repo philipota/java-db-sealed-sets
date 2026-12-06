@@ -13,6 +13,11 @@ import java.util.function.BiConsumer;
  * configuration, so it is injected through the ORM integration hook instead of a
  * runtime config property.
  *
+ * <p>The contributed {@link KeyVaultNamingStrategy} composes with an application
+ * strategy: it rewrites only the key-vault table/schema and delegates every other
+ * logical name to the strategy configured for Hibernate (or to Hibernate's
+ * standard implementation when none is configured).
+ *
  * <p>This class lives in the runtime artifact because Quarkus records the
  * listener for static initialization.
  */

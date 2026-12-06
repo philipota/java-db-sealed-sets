@@ -8,11 +8,12 @@ import io.smallrye.config.WithName;
 
 import java.util.Optional;
 
-/** Configuration of the extension. All key paths point to files containing 32 raw
- *  bytes or 32 bytes encoded in base64.
+/** Runtime configuration of the extension. All key paths point to files containing
+ *  32 raw bytes or 32 bytes encoded in base64.
  *
- *  <p>The table name is built from {@code table-prefix} and {@code schema}; both
- *  values are validated when the {@link KeyVaultTableName} bean is created. */
+ *  <p>The table prefix and schema are build-time-fixed and live in
+ *  {@link KeyVaultDbBuildTimeConfig}; their values are validated when the
+ *  {@link KeyVaultTableName} bean is created. */
 @ConfigRoot(phase = ConfigPhase.RUN_TIME)
 @ConfigMapping(prefix = "quarkus.key-vault-db")
 public interface KeyVaultDbConfig {
@@ -29,17 +30,6 @@ public interface KeyVaultDbConfig {
     @WithName("current-version")
     @WithDefault("1")
     int currentVersion();
-
-    /** Prefix of the single table used by the extension. Absent or empty means the
-     *  default {@code kv_}. Any other value must match
-     *  {@code ^[A-Za-z_][A-Za-z0-9_]*$}. */
-    @WithName("table-prefix")
-    Optional<String> tablePrefix();
-
-    /** Optional schema. Empty (the default) means the datasource's default
-     *  schema. Must match {@code ^[A-Za-z_][A-Za-z0-9_]*$} when set. */
-    @WithName("schema")
-    Optional<String> schema();
 
     /** What to do with the Key Vault DB schema at startup: {@code none},
      *  {@code validate} (default) or {@code migrate}. Any other value fails

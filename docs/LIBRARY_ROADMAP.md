@@ -16,7 +16,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 |---|---|---|---|
 | 1. Atomic, concurrency-safe rotation | Blocker | in progress | A library rotation API that locks, decrypts, re-encrypts and writes `key_version` in one transaction, with rotation status/counts. |
 | 2. Safe and optional schema bootstrap | High | in progress | `schema-management=none\|validate\|migrate`, separate migration credentials, correct startup ordering, lock handling and DDL documentation. |
-| 3. Naming, configuration and schema correctness | High | planned | Compose instead of replacing the application's naming strategy; make prefix/schema consistent and treat schema as a real schema. |
+| 3. Naming, configuration and schema correctness | High | in progress | Compose instead of replacing the application's naming strategy; make prefix/schema build-time-fixed and treat schema as a real schema. |
 | 4. Input limits and error taxonomy | High | in progress | Documented maxima and typed error codes, with persistence failures wrapped instead of leaking driver messages. |
 | 5. Bounded listing and metadata queries | High | in progress | Paged/projection listing, `(owner_id, created_at)` index, and count-by-version for rotation. |
 | 6. Key identity and lifecycle | High | in progress | A key id/fingerprint bound to the version, rejection of identical current/previous keys, and `FileKeyProvider` tests. |
@@ -64,7 +64,7 @@ No roadmap item is fully complete yet. Items with a landed partial implementatio
 
 ## 3. Naming, configuration and schema correctness (High)
 
-**Current state.** The extension contributes a global Hibernate `physical_naming_strategy` for the default persistence unit, replacing any application strategy there. The configured schema is folded into the table identifier (`schema.table`) rather than set as a schema, and prefix/schema are runtime values read independently by the migrator and Hibernate.
+**Current state (in progress).** `KeyVaultNamingStrategy` composes with the application's physical naming strategy configured through `quarkus.hibernate-orm.physical-naming-strategy` (falling back to the `hibernate.physical_naming_strategy` system property and then Hibernate's standard implementation), so application entities keep their own physical names while the key-vault table is still prefixed. The schema is applied through `toPhysicalSchemaName` as a real schema identifier instead of being folded into the table name. `table-prefix` and `schema` moved to a build-time-fixed config root, and an unknown db-kind is rejected with `VALIDATION` instead of silently defaulting to PostgreSQL. Still missing: a strategy configured only in `persistence.xml` is not visible to the resolver (it must be set through `quarkus.hibernate-orm.physical-naming-strategy`), and schema creation remains the deployment's responsibility.
 
 **Work.**
 

@@ -44,10 +44,12 @@ public class KeyVaultDbProcessor {
     }
 
     /**
-     * Forces the prefix-aware physical naming strategy for the default
-     * persistence unit. The Hibernate ORM naming-strategy setting is build-time
-     * configuration, so it is contributed through Hibernate's static-init
-     * integration hook rather than a runtime config default.
+     * Contributes the prefix-aware physical naming strategy for the default
+     * persistence unit. The strategy rewrites only the key-vault table/schema and
+     * delegates other names to the application's strategy. The Hibernate ORM
+     * naming-strategy setting is build-time configuration, so it is contributed
+     * through Hibernate's static-init integration hook rather than a runtime
+     * config default.
      */
     @BuildStep
     HibernateOrmIntegrationStaticConfiguredBuildItem namingStrategy() {

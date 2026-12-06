@@ -153,16 +153,6 @@ class FileKeyProviderTest {
         }
 
         @Override
-        public Optional<String> tablePrefix() {
-            return Optional.of("kv_");
-        }
-
-        @Override
-        public Optional<String> schema() {
-            return Optional.empty();
-        }
-
-        @Override
         public String schemaManagement() {
             return "validate";
         }

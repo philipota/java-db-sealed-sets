@@ -68,6 +68,14 @@ class KeyVaultTableNameTest {
     }
 
     @Test
+    void rejectsUnknownDbKind() {
+        KeyVaultDbException ex = assertThrows(KeyVaultDbException.class,
+                () -> new KeyVaultTableName("kv_", "", "sqlite"));
+        assertEquals(KeyVaultErrorCode.VALIDATION, ex.code());
+        assertTrue(ex.getMessage().contains("Unsupported database kind"));
+    }
+
+    @Test
     void oracleIndexLengthValidation() {
         KeyVaultDbException ex = assertThrows(KeyVaultDbException.class,
                 () -> new KeyVaultTableName("a".repeat(15), "", "oracle"));
