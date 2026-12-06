@@ -3,15 +3,16 @@
 # single command, locally (Docker/Podman) and in GitHub Actions.
 #
 # Usage:
-#   ./scripts/test-all-dbs.sh                     # h2, postgres, mariadb
+#   ./scripts/test-all-dbs.sh                     # h2, postgres, mariadb (REST)
 #   DBS="mysql" ./scripts/test-all-dbs.sh          # only MySQL
 #   DBS="h2" ./scripts/test-all-dbs.sh            # only H2
 #   DBS="h2 postgres" ./scripts/test-all-dbs.sh   # subset
 #   DBS="mssql" ./scripts/test-all-dbs.sh          # only MSSQL (starts its own container)
 #   DBS="oracle" ./scripts/test-all-dbs.sh         # only Oracle (starts its own container)
 #   SUITE=rest ./scripts/test-all-dbs.sh          # REST example suite (default)
-#   SUITE=lib ./scripts/test-all-dbs.sh           # library JPA suite (all six databases)
-#   SUITE=both ./scripts/test-all-dbs.sh          # library then REST, same database
+#   SUITE=lib ./scripts/test-all-dbs.sh           # library JPA suite only
+#   SUITE=both ./scripts/test-all-dbs.sh          # REST then library, one container
+#   CLEAN= ./scripts/test-all-dbs.sh              # skip `mvn clean` (fresh CI runners)
 #   KEEP_CONTAINERS=1 ./scripts/test-all-dbs.sh   # leave DB containers running
 #   CI=true DBS=postgres MVN_CMD=mvn ./scripts/test-all-dbs.sh
 #   CONTAINER_CMD=podman-host ./scripts/test-all-dbs.sh   # Flatpak/wrapper runtime
@@ -43,6 +44,8 @@ MVN_CMD=${MVN_CMD:-${ROOT}/mvnw}
 DBS=${DBS:-h2 postgres mariadb}
 SUITE=${SUITE:-rest}
 CI=${CI:-false}
+# Use `-` (not `:-`) so an explicit `CLEAN=` in CI expands to no argument.
+CLEAN=${CLEAN-clean}
 KEEP_CONTAINERS=${KEEP_CONTAINERS:-0}
 CONTAINER_CMD=${CONTAINER_CMD:-}
 
@@ -180,6 +183,39 @@ stop_container() {
     "${CONTAINER_CMD}" rm -f "${container}" >/dev/null 2>&1 || true
 }
 
+# Start a database container, retrying when the chosen host port races with
+# another process. Any leftover container with the same name is removed first.
+# Usage: start_container_with_retry <name> <internal-port> <image> [docker args...]
+# Sets CONTAINER_PORT on success.
+start_container_with_retry() {
+    local name="$1" internal_port="$2" image="$3"
+    shift 3
+    local -a extra=( "$@" )
+    local attempt port output
+    for attempt in 1 2 3; do
+        port="$(choose_free_port)" || {
+            err "Could not find a free host port in 55432-55999 for ${name}."
+            return 1
+        }
+        CONTAINER_PORT="${port}"
+        "${CONTAINER_CMD}" rm -f "${name}" >/dev/null 2>&1 || true
+        log "Starting ${image} as ${name} on 127.0.0.1:${port}..."
+        if output="$("${CONTAINER_CMD}" run -d --name "${name}" "${extra[@]}" \
+            -p "127.0.0.1:${port}:${internal_port}" "${image}" 2>&1)"; then
+            return 0
+        fi
+        if [[ "${output}" == *"address already in use"* ]]; then
+            err "Host port ${port} is already in use; retrying ${name} (attempt ${attempt}/3)."
+            "${CONTAINER_CMD}" rm -f "${name}" >/dev/null 2>&1 || true
+            continue
+        fi
+        printf '%s\n' "${output}" >&2
+        return 1
+    done
+    err "Failed to start ${name} after 3 attempts: ${output}"
+    return 1
+}
+
 module_dir_for_suite() {
     case "$1" in
         lib) printf '%s' "${LIB_TEST_MODULE}" ;;
@@ -188,18 +224,29 @@ module_dir_for_suite() {
     esac
 }
 
+# Keep REST and library reports in distinct per-database directories.
+report_dir_name() {
+    local db="$1" suite="$2"
+    case "${suite}" in
+        rest) printf 'surefire-reports-%s' "${db}" ;;
+        lib) printf 'surefire-reports-lib-%s' "${db}" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Stage reports outside target/ because the next `mvn clean` deletes target/.
 stage_reports() {
     local db="$1" suite="$2"
-    local module_dir
+    local module_dir report_dir
     module_dir="$(module_dir_for_suite "${suite}")" || return 0
+    report_dir="$(report_dir_name "${db}" "${suite}")" || return 0
     if [[ -d "${module_dir}/target/surefire-reports" ]]; then
         rm -rf "${REPORT_STAGE:?}/${db}/${suite}"
         mkdir -p "${REPORT_STAGE}/${db}"
         cp -R "${module_dir}/target/surefire-reports" "${REPORT_STAGE}/${db}/${suite}"
-        rm -rf "${module_dir}/target/surefire-reports-${db}"
-        cp -R "${module_dir}/target/surefire-reports" "${module_dir}/target/surefire-reports-${db}"
-        log "Reports saved to ${module_dir#"${ROOT}/"}/target/surefire-reports-${db} (${suite})"
+        rm -rf "${module_dir}/target/${report_dir}"
+        cp -R "${module_dir}/target/surefire-reports" "${module_dir}/target/${report_dir}"
+        log "Reports saved to ${module_dir#"${ROOT}/"}/target/${report_dir} (${suite})"
     else
         err "No ${suite} surefire reports produced for ${db} (${module_dir#"${ROOT}/"}/target/surefire-reports is missing)."
     fi
@@ -207,14 +254,15 @@ stage_reports() {
 
 # Restore every staged report directory after the last `mvn clean`.
 publish_reports() {
-    local db suite module_dir
+    local db suite module_dir report_dir
     for db in "${DB_ORDER[@]}"; do
-        for suite in lib rest; do
+        for suite in rest lib; do
             if [[ -d "${REPORT_STAGE}/${db}/${suite}" ]]; then
                 module_dir="$(module_dir_for_suite "${suite}")" || continue
-                rm -rf "${module_dir}/target/surefire-reports-${db}"
+                report_dir="$(report_dir_name "${db}" "${suite}")" || continue
+                rm -rf "${module_dir}/target/${report_dir}"
                 cp -R "${REPORT_STAGE}/${db}/${suite}" \
-                    "${module_dir}/target/surefire-reports-${db}"
+                    "${module_dir}/target/${report_dir}"
             fi
         done
     done
@@ -257,20 +305,13 @@ prepare_postgres() {
         return 1
     fi
 
-    CONTAINER_PORT="$(choose_free_port)" || {
-        err "Could not find a free host port in 55432-55999 for PostgreSQL."
-        return 1
-    }
     CONTAINER_NAME="kvdb-pg-$$"
     CONTAINERS+=("${CONTAINER_NAME}")
 
-    log "Starting ${PG_IMAGE} as ${CONTAINER_NAME} on 127.0.0.1:${CONTAINER_PORT}..."
-    if ! "${CONTAINER_CMD}" run -d --name "${CONTAINER_NAME}" \
+    if ! start_container_with_retry "${CONTAINER_NAME}" 5432 "${PG_IMAGE}" \
         -e POSTGRES_USER=secrets \
         -e POSTGRES_PASSWORD=secrets \
-        -e POSTGRES_DB=secrets \
-        -p "127.0.0.1:${CONTAINER_PORT}:5432" \
-        "${PG_IMAGE}" >/dev/null; then
+        -e POSTGRES_DB=secrets; then
         err "Failed to start PostgreSQL container ${CONTAINER_NAME}."
         stop_container "${CONTAINER_NAME}"
         return 1
@@ -303,21 +344,14 @@ prepare_mariadb() {
         return 1
     fi
 
-    CONTAINER_PORT="$(choose_free_port)" || {
-        err "Could not find a free host port in 55432-55999 for MariaDB."
-        return 1
-    }
     CONTAINER_NAME="kvdb-mariadb-$$"
     CONTAINERS+=("${CONTAINER_NAME}")
 
-    log "Starting ${MARIADB_IMAGE} as ${CONTAINER_NAME} on 127.0.0.1:${CONTAINER_PORT}..."
-    if ! "${CONTAINER_CMD}" run -d --name "${CONTAINER_NAME}" \
+    if ! start_container_with_retry "${CONTAINER_NAME}" 3306 "${MARIADB_IMAGE}" \
         -e MARIADB_USER=secrets \
         -e MARIADB_PASSWORD=secrets \
         -e MARIADB_DATABASE=secrets \
-        -e MARIADB_ROOT_PASSWORD=root \
-        -p "127.0.0.1:${CONTAINER_PORT}:3306" \
-        "${MARIADB_IMAGE}" >/dev/null; then
+        -e MARIADB_ROOT_PASSWORD=root; then
         err "Failed to start MariaDB container ${CONTAINER_NAME}."
         stop_container "${CONTAINER_NAME}"
         return 1
@@ -350,21 +384,14 @@ prepare_mysql() {
         return 1
     fi
 
-    CONTAINER_PORT="$(choose_free_port)" || {
-        err "Could not find a free host port in 55432-55999 for MySQL."
-        return 1
-    }
     CONTAINER_NAME="kvdb-mysql-$$"
     CONTAINERS+=("${CONTAINER_NAME}")
 
-    log "Starting ${MYSQL_IMAGE} as ${CONTAINER_NAME} on 127.0.0.1:${CONTAINER_PORT}..."
-    if ! "${CONTAINER_CMD}" run -d --name "${CONTAINER_NAME}" \
+    if ! start_container_with_retry "${CONTAINER_NAME}" 3306 "${MYSQL_IMAGE}" \
         -e MYSQL_ROOT_PASSWORD=root \
         -e MYSQL_DATABASE=secrets \
         -e MYSQL_USER=secrets \
-        -e MYSQL_PASSWORD=secrets \
-        -p "127.0.0.1:${CONTAINER_PORT}:3306" \
-        "${MYSQL_IMAGE}" >/dev/null; then
+        -e MYSQL_PASSWORD=secrets; then
         err "Failed to start MySQL container ${CONTAINER_NAME}."
         stop_container "${CONTAINER_NAME}"
         return 1
@@ -396,20 +423,13 @@ prepare_mssql() {
         return 1
     fi
 
-    CONTAINER_PORT="$(choose_free_port)" || {
-        err "Could not find a free host port in 55432-55999 for MSSQL."
-        return 1
-    }
     CONTAINER_NAME="kvdb-mssql-$$"
     CONTAINERS+=("${CONTAINER_NAME}")
 
-    log "Starting ${MSSQL_IMAGE} as ${CONTAINER_NAME} on 127.0.0.1:${CONTAINER_PORT}..."
-    if ! "${CONTAINER_CMD}" run -d --name "${CONTAINER_NAME}" \
+    if ! start_container_with_retry "${CONTAINER_NAME}" 1433 "${MSSQL_IMAGE}" \
         -e ACCEPT_EULA=Y \
         -e MSSQL_PID=Developer \
-        -e MSSQL_SA_PASSWORD='Str0ng!Passw0rd' \
-        -p "127.0.0.1:${CONTAINER_PORT}:1433" \
-        "${MSSQL_IMAGE}" >/dev/null; then
+        -e MSSQL_SA_PASSWORD='Str0ng!Passw0rd'; then
         err "Failed to start MSSQL container ${CONTAINER_NAME}."
         stop_container "${CONTAINER_NAME}"
         return 1
@@ -450,20 +470,13 @@ prepare_oracle() {
         return 1
     fi
 
-    CONTAINER_PORT="$(choose_free_port)" || {
-        err "Could not find a free host port in 55432-55999 for Oracle."
-        return 1
-    }
     CONTAINER_NAME="kvdb-oracle-$$"
     CONTAINERS+=("${CONTAINER_NAME}")
 
-    log "Starting ${ORACLE_IMAGE} as ${CONTAINER_NAME} on 127.0.0.1:${CONTAINER_PORT}..."
-    if ! "${CONTAINER_CMD}" run -d --name "${CONTAINER_NAME}" \
+    if ! start_container_with_retry "${CONTAINER_NAME}" 1521 "${ORACLE_IMAGE}" \
         -e ORACLE_PASSWORD=secrets \
         -e APP_USER=secrets \
-        -e APP_USER_PASSWORD=secrets \
-        -p "127.0.0.1:${CONTAINER_PORT}:1521" \
-        "${ORACLE_IMAGE}" >/dev/null; then
+        -e APP_USER_PASSWORD=secrets; then
         err "Failed to start Oracle container ${CONTAINER_NAME}."
         stop_container "${CONTAINER_NAME}"
         return 1
@@ -491,13 +504,13 @@ run_lib_suite() {
     log ""
     log "Suite: lib (library JPA tests)"
     printf 'Command    :'
-    printf ' %q' "${mvn[@]}" -B -f "${ROOT}/lib/pom.xml" test \
+    printf ' %q' "${mvn[@]}" -B ${CLEAN} -f "${ROOT}/lib/pom.xml" test \
         -Dkvdb.test.db-kind="${DB_KIND}" \
         -Dkvdb.test.jdbc.url="${JDBC_URL}" \
         -Dkvdb.test.username="${DB_USER}" \
         -Dkvdb.test.password="${DB_PASS}"
     printf '\n'
-    "${mvn[@]}" -B -f "${ROOT}/lib/pom.xml" test \
+    "${mvn[@]}" -B ${CLEAN} -f "${ROOT}/lib/pom.xml" test \
         -Dkvdb.test.db-kind="${DB_KIND}" \
         -Dkvdb.test.jdbc.url="${JDBC_URL}" \
         -Dkvdb.test.username="${DB_USER}" \
@@ -510,7 +523,7 @@ run_rest_suite() {
     log ""
     log "Suite: rest (REST example)"
     printf 'Command    :'
-    printf ' %q' "${mvn[@]}" -B clean test \
+    printf ' %q' "${mvn[@]}" -B ${CLEAN} test \
         -Dquarkus.datasource.devservices.enabled=false \
         -Dquarkus.datasource.db-kind="${DB_KIND}" \
         -Dquarkus.datasource.jdbc.url="${JDBC_URL}" \
@@ -520,7 +533,7 @@ run_rest_suite() {
     printf '\n'
     (
         cd "${REST_MODULE}" &&
-        "${mvn[@]}" -B clean test \
+        "${mvn[@]}" -B ${CLEAN} test \
             -Dquarkus.datasource.devservices.enabled=false \
             -Dquarkus.datasource.db-kind="${DB_KIND}" \
             -Dquarkus.datasource.jdbc.url="${JDBC_URL}" \
@@ -534,6 +547,8 @@ run_db() {
     local db="$1"
     local status=0
     local -a mvn
+    local -a suites
+    local suite
 
     set_db_defaults
     log ""
@@ -595,30 +610,29 @@ run_db() {
     log "Password   : ${DB_PASS} (test-only credentials)"
     log "Suite      : ${SUITE}"
 
+    # Prepare the database once, then run every requested suite against the
+    # same container/service before stopping it. `both` runs REST then lib.
     case "${SUITE}" in
-        lib)
-            if ! run_lib_suite; then
-                status=1
-            fi
-            stage_reports "${db}" lib
-            ;;
-        rest)
-            if ! run_rest_suite; then
-                status=1
-            fi
-            stage_reports "${db}" rest
-            ;;
-        both)
-            if ! run_lib_suite; then
-                status=1
-            fi
-            stage_reports "${db}" lib
-            if ! run_rest_suite; then
-                status=1
-            fi
-            stage_reports "${db}" rest
-            ;;
+        rest) suites=(rest) ;;
+        lib) suites=(lib) ;;
+        both) suites=(rest lib) ;;
     esac
+
+    for suite in "${suites[@]}"; do
+        case "${suite}" in
+            rest)
+                if ! run_rest_suite; then
+                    status=1
+                fi
+                ;;
+            lib)
+                if ! run_lib_suite; then
+                    status=1
+                fi
+                ;;
+        esac
+        stage_reports "${db}" "${suite}"
+    done
 
     stop_container "${CONTAINER_NAME}"
 

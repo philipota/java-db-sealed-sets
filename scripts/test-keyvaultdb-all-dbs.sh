@@ -5,6 +5,7 @@
 #   ./scripts/test-keyvaultdb-all-dbs.sh                      # h2, postgres, mariadb, mysql, mssql, oracle
 #   DBS="h2 postgres" ./scripts/test-keyvaultdb-all-dbs.sh    # subset
 #   KEEP_CONTAINERS=1 ./scripts/test-keyvaultdb-all-dbs.sh     # leave DB containers running
+#   CLEAN= ./scripts/test-keyvaultdb-all-dbs.sh                # skip `mvn clean` (fresh CI runners)
 #   CI=true DBS=mysql MVN_CMD=mvn ./scripts/test-keyvaultdb-all-dbs.sh
 #   CONTAINER_CMD=podman-host ./scripts/test-keyvaultdb-all-dbs.sh
 set -uo pipefail
@@ -15,6 +16,8 @@ cd "${ROOT}/examples/key-vault-db-sample"
 MVN_CMD=${MVN_CMD:-${ROOT}/mvnw}
 DBS=${DBS:-"h2 postgres mariadb mysql mssql oracle"}
 CI=${CI:-false}
+# Use `-` (not `:-`) so an explicit `CLEAN=` in CI expands to no argument.
+CLEAN=${CLEAN-clean}
 KEEP_CONTAINERS=${KEEP_CONTAINERS:-0}
 CONTAINER_CMD=${CONTAINER_CMD:-}
 
@@ -81,7 +84,7 @@ run_mvn() {
     local -a mvn
     read -r -a mvn <<< "${MVN_CMD}"
     log "Running tests against ${db_kind} (${url})..."
-    "${mvn[@]}" -B clean test \
+    "${mvn[@]}" -B ${CLEAN} test \
         -Dquarkus.datasource.devservices.enabled=false \
         -Dquarkus.datasource.db-kind="${db_kind}" \
         -Dquarkus.datasource.jdbc.url="${url}" \
@@ -208,7 +211,7 @@ for db in ${DBS}; do
     log "===== ${db} ====="
     case "${db}" in
         h2) run_h2 ;;
-        postgres) run_postgres ;;
+        postgres|postgresql) run_postgres ;;
         mariadb) run_mariadb ;;
         mysql) run_mysql ;;
         mssql) run_mssql ;;

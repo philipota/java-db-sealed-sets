@@ -118,8 +118,8 @@ All six can be exercised locally with
 `SUITE=both DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh`,
 which runs the library and REST suites on each database. CI's `db-tests` job runs
 h2/postgresql/mariadb/mysql on every push/PR, and `db-tests-extended` runs
-mssql/oracle on every push/PR; both jobs run the library suite after the REST
-suite.
+mssql/oracle on every push/PR; each job runs both suites against the same
+container in one invocation.
 
 ## Tests (workspace)
 

@@ -36,9 +36,10 @@ jobs:
         # core/jpa/quarkus first so a fresh runner can resolve it.
         run: ./mvnw -B -f lib/pom.xml clean install
 
-      - name: Build and test
-        # Aggregate reactor: lib (already installed) then the examples.
-        run: ./mvnw -B test
+      - name: Build
+        # Compile-only: the h2 legs of the database matrix already execute the
+        # full test suite, so re-running it here only duplicates wall-clock.
+        run: ./mvnw -B -DskipTests package
 
       - name: Upload test reports
         if: always()
@@ -70,8 +71,11 @@ jobs:
       - name: Build and install library
         run: ./mvnw -B -f lib/pom.xml clean install
 
-      - name: Build and test
-        run: ./mvnw -B test
+      - name: Test library
+        # JDK-21 behavioural signal only: the database matrix already runs the
+        # whole reactor on JDK 17, so test the library suite instead of the
+        # full reactor again.
+        run: ./mvnw -B -f lib/pom.xml test
 
   db-tests:
     name: rest / ${{ matrix.db }}
@@ -81,48 +85,6 @@ jobs:
       fail-fast: false
       matrix:
         db: [h2, postgresql, mariadb, mysql]
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: secrets
-          POSTGRES_PASSWORD: secrets
-          POSTGRES_DB: secrets
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U secrets"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-      mariadb:
-        image: mariadb:11
-        env:
-          MARIADB_USER: secrets
-          MARIADB_PASSWORD: secrets
-          MARIADB_DATABASE: secrets
-          MARIADB_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: secrets
-          MYSQL_USER: secrets
-          MYSQL_PASSWORD: secrets
-        ports:
-          - 3307:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,11 +103,10 @@ jobs:
         # repository, so install the reactor artefacts before running it with -f.
         run: ./mvnw -B -f lib/pom.xml clean install
 
-      - name: Run database tests
-        run: CI=true DBS=${{ matrix.db }} MVN_CMD=mvn ./scripts/test-all-dbs.sh
-
-      - name: Run library database tests (${{ matrix.db }})
-        run: CI=true DBS=${{ matrix.db }} SUITE=lib MVN_CMD=mvn ./scripts/test-all-dbs.sh
+      - name: Run database tests (${{ matrix.db }})
+        # One invocation prepares the database once, then runs REST and library
+        # against that same container; no service containers are provisioned.
+        run: CI=false CLEAN='' DBS=${{ matrix.db }} SUITE=both MVN_CMD=mvn ./scripts/test-all-dbs.sh
 
       - name: Upload test reports
         if: always()
@@ -155,61 +116,18 @@ jobs:
           path: |
             examples/key-vault-db-rest/target/surefire-reports-${{ matrix.db }}
             examples/key-vault-db-rest/target/surefire-reports
-            lib/key-vault-db-jpa/target/surefire-reports-${{ matrix.db }}
+            lib/key-vault-db-jpa/target/surefire-reports-lib-${{ matrix.db }}
             lib/key-vault-db-jpa/target/surefire-reports
           if-no-files-found: ignore
 
   key-vault-db-tests:
-    name: sample / ${{ matrix.db-kind }}
+    name: sample / ${{ matrix.db }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - db: h2
-            db-kind: h2
-            jdbc-url: "jdbc:h2:mem:kv;DB_CLOSE_DELAY=-1"
-            username: sa
-            password: ""
-          - db: postgres
-            db-kind: postgresql
-            jdbc-url: "jdbc:postgresql://localhost:5432/secrets"
-            username: secrets
-            password: secrets
-          - db: mariadb
-            db-kind: mariadb
-            jdbc-url: "jdbc:mariadb://localhost:3306/secrets"
-            username: secrets
-            password: secrets
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: secrets
-          POSTGRES_PASSWORD: secrets
-          POSTGRES_DB: secrets
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U secrets"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-      mariadb:
-        image: mariadb:11
-        env:
-          MARIADB_USER: secrets
-          MARIADB_PASSWORD: secrets
-          MARIADB_DATABASE: secrets
-          MARIADB_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
+        db: [h2, postgres, mariadb]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,13 +144,10 @@ jobs:
       - name: Build and install library
         run: ./mvnw -B -f lib/pom.xml clean install
 
-      - name: Build and test sample application (${{ matrix.db }})
-        run: >
-          mvn -B -f examples/key-vault-db-sample/pom.xml clean test
-          -Dquarkus.datasource.db-kind="${{ matrix.db-kind }}"
-          -Dquarkus.datasource.jdbc.url="${{ matrix.jdbc-url }}"
-          -Dquarkus.datasource.username="${{ matrix.username }}"
-          -Dquarkus.datasource.password="${{ matrix.password }}"
+      - name: Run sample database tests (${{ matrix.db }})
+        # The script starts only the requested database; no GitHub service
+        # containers are provisioned on this leg.
+        run: CI=false CLEAN='' DBS=${{ matrix.db }} ./scripts/test-keyvaultdb-all-dbs.sh
 
       - name: Upload test reports
         if: always()
@@ -269,7 +184,7 @@ jobs:
         run: ./mvnw -B -f lib/pom.xml clean install
 
       - name: Run extended database tests (${{ matrix.db }})
-        run: DBS=${{ matrix.db }} CI=false ./scripts/test-keyvaultdb-all-dbs.sh
+        run: CLEAN='' DBS=${{ matrix.db }} CI=false ./scripts/test-keyvaultdb-all-dbs.sh
 
       - name: Upload test reports
         if: always()
@@ -306,10 +221,9 @@ jobs:
         run: ./mvnw -B -f lib/pom.xml clean install
 
       - name: Run extended database tests (${{ matrix.db }})
-        run: CI=false DBS=${{ matrix.db }} MVN_CMD=mvn ./scripts/test-all-dbs.sh
-
-      - name: Run library extended database tests (${{ matrix.db }})
-        run: CI=false DBS=${{ matrix.db }} SUITE=lib MVN_CMD=mvn ./scripts/test-all-dbs.sh
+        # One container per database for both suites: SUITE=both runs REST then
+        # library against the same prepared container, which the script starts.
+        run: CI=false CLEAN='' DBS=${{ matrix.db }} SUITE=both MVN_CMD=mvn ./scripts/test-all-dbs.sh
 
       - name: Upload test reports
         if: always()
@@ -319,7 +233,7 @@ jobs:
           path: |
             examples/key-vault-db-rest/target/surefire-reports-${{ matrix.db }}
             examples/key-vault-db-rest/target/surefire-reports
-            lib/key-vault-db-jpa/target/surefire-reports-${{ matrix.db }}
+            lib/key-vault-db-jpa/target/surefire-reports-lib-${{ matrix.db }}
             lib/key-vault-db-jpa/target/surefire-reports
           if-no-files-found: ignore
 

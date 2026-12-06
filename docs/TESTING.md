@@ -74,11 +74,11 @@ The easiest way to run the full matrix is the database script:
 
 ```bash
 SUITE=lib  DBS="h2 postgres mariadb mysql mssql oracle" ./scripts/test-all-dbs.sh
-SUITE=both DBS="h2 postgres" ./scripts/test-all-dbs.sh   # library then REST
+SUITE=both DBS="h2 postgres" ./scripts/test-all-dbs.sh   # REST then library
 ```
 
 `SUITE=rest` (the default) runs only the REST suite, `SUITE=lib` runs only the
-library JPA suite, and `SUITE=both` runs the library and then the REST suite
+library JPA suite, and `SUITE=both` runs the REST and then the library suite
 against the same prepared database. The script reuses one container per
 database. For H2 it passes the shared in-memory JDBC URL; when that property is
 absent, the JPA module keeps the per-test H2 default.
@@ -129,11 +129,12 @@ Notes:
   per-dialect migration sets exist.
 - The Kotlin sample still ships test-scope drivers for `h2`, `postgresql` and
   `mariadb` only.
-- The CI split for the REST suite is: `db-tests` runs h2/postgresql/mariadb/mysql
+- The CI split is: `db-tests` runs h2/postgresql/mariadb/mysql
   on every push/PR, and `db-tests-extended` runs mssql/oracle on every push/PR.
-  The same two jobs run the library JPA suite (`SUITE=lib`) after the REST step,
-  and the sample jobs (`key-vault-db-tests`, `key-vault-db-tests-extended`) cover
-  the Java sample suite on the same databases.
+  Each job runs the library JPA and REST suites in one `SUITE=both` invocation
+  against the same container, and the sample jobs (`key-vault-db-tests`,
+  `key-vault-db-tests-extended`) cover the Java sample suite on the same
+  databases.
 
 ## Running with a specific datasource
 
