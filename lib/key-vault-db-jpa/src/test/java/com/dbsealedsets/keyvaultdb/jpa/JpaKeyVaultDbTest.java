@@ -65,7 +65,6 @@ class JpaKeyVaultDbTest {
         this.dataSource = database.dataSource();
         this.tableName = new KeyVaultTableName(
                 database.uniquePrefix() + "_", "", database.dbKind());
-        database.applyNamingConfiguration();
 
         KeyVaultSchemaMigrator.migrate(dataSource, database.dbKind(), tableName,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
@@ -73,8 +72,7 @@ class JpaKeyVaultDbTest {
         Configuration configuration = new Configuration();
         configuration.addAnnotatedClass(SecretSetEntity.class);
         configuration.getProperties().put("hibernate.connection.datasource", dataSource);
-        configuration.setProperty("hibernate.physical_naming_strategy",
-                KeyVaultNamingStrategy.class.getName());
+        configuration.setPhysicalNamingStrategy(database.namingStrategy());
         configuration.setProperty("hibernate.hbm2ddl.auto", "validate");
         configuration.setProperty("hibernate.show_sql", "false");
         configuration.setProperty("hibernate.generate_statistics", "true");
@@ -91,7 +89,6 @@ class JpaKeyVaultDbTest {
         }
         if (database != null && dataSource != null && tableName != null) {
             database.cleanup(dataSource, tableName);
-            database.restoreNamingConfiguration();
         }
     }
 

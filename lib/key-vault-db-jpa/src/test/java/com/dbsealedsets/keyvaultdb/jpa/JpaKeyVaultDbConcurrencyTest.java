@@ -80,14 +80,13 @@ class JpaKeyVaultDbConcurrencyTest {
         this.dataSource2 = database.dataSource();
         this.tableName = new KeyVaultTableName(
                 database.uniquePrefix() + "_", "", database.dbKind());
-        database.applyNamingConfiguration();
 
         // The changelog is applied exactly once, through the first datasource.
         KeyVaultSchemaMigrator.migrate(dataSource1, database.dbKind(), tableName,
                 KeyVaultSchemaMigrator.DEFAULT_CHANGELOG_TABLE);
 
-        this.factory1 = entityManagerFactory(dataSource1);
-        this.factory2 = entityManagerFactory(dataSource2);
+        this.factory1 = entityManagerFactory(dataSource1, database.tablePrefix());
+        this.factory2 = entityManagerFactory(dataSource2, database.tablePrefix());
         this.factories = new EntityManagerFactory[]{factory1, factory2};
         this.keyProvider = new MutableKeyProvider(2, CURRENT_KEY, PREVIOUS_KEY);
     }
@@ -102,7 +101,6 @@ class JpaKeyVaultDbConcurrencyTest {
         }
         if (database != null && dataSource1 != null && tableName != null) {
             database.cleanup(dataSource1, tableName);
-            database.restoreNamingConfiguration();
         }
     }
 
@@ -245,12 +243,12 @@ class JpaKeyVaultDbConcurrencyTest {
         }
     }
 
-    private static EntityManagerFactory entityManagerFactory(DataSource dataSource) {
+    private static EntityManagerFactory entityManagerFactory(DataSource dataSource,
+                                                             String tablePrefix) {
         Configuration configuration = new Configuration();
         configuration.addAnnotatedClass(SecretSetEntity.class);
         configuration.getProperties().put("hibernate.connection.datasource", dataSource);
-        configuration.setProperty("hibernate.physical_naming_strategy",
-                KeyVaultNamingStrategy.class.getName());
+        configuration.setPhysicalNamingStrategy(new KeyVaultNamingStrategy(tablePrefix, ""));
         configuration.setProperty("hibernate.hbm2ddl.auto", "validate");
         configuration.setProperty("hibernate.show_sql", "false");
         return configuration.buildSessionFactory();

@@ -45,44 +45,42 @@ final class TestDatabase {
     private static final int UNIQUE_SUFFIX_LENGTH = 5;
     private static final char[] PREFIX_ALPHABET = "abcdefghijklmnopqrstuvwxyz".toCharArray();
 
-    private final String dbKind;
-    private final String jdbcUrl;
-    private final String username;
-    private final String password;
     /**
      * This test's data space: the unique prefix names a distinct physical table.
      * It is portable to every supported database, including Oracle, where a
      * schema is a user and therefore cannot be used for cheap per-test isolation.
+     *
+     * <p>Configuration is deliberately not cached: every accessor reads the
+     * system properties, so tests never share mutable static state through this
+     * helper and class-level parallelism is safe.
      */
     private final String uniquePrefix;
-    private final String previousNamingPrefix;
 
     TestDatabase() {
         this.uniquePrefix = generateUniquePrefix();
-        this.previousNamingPrefix = System.getProperty(KeyVaultNamingStrategy.PREFIX_PROPERTY);
-        String configuredUrl = System.getProperty(JDBC_URL_PROPERTY);
-        if (configuredUrl == null || configuredUrl.isBlank()) {
-            // No explicit database: keep the historical behaviour and give this
-            // test its own in-memory H2 database.
-            this.dbKind = DEFAULT_DB_KIND;
-            this.jdbcUrl = "jdbc:h2:mem:" + uniquePrefix + ";DB_CLOSE_DELAY=-1";
-            this.username = System.getProperty(USERNAME_PROPERTY, DEFAULT_H2_USER);
-            this.password = System.getProperty(PASSWORD_PROPERTY, "");
-        } else {
-            this.dbKind = normalizeDbKind(System.getProperty(DB_KIND_PROPERTY, DEFAULT_DB_KIND));
-            this.jdbcUrl = configuredUrl.trim();
-            this.username = System.getProperty(USERNAME_PROPERTY, "");
-            this.password = System.getProperty(PASSWORD_PROPERTY, "");
-        }
     }
 
-    /** A fresh datasource for {@link #jdbcUrl}; connections are not pooled. */
+    /** A fresh datasource for the currently configured database; not pooled. */
     DataSource dataSource() {
-        return new DriverManagerDataSource(jdbcUrl, username, password);
+        String configuredUrl = configuredJdbcUrl();
+        if (configuredUrl == null) {
+            // No explicit database: keep the historical behaviour and give this
+            // test its own in-memory H2 database.
+            return new DriverManagerDataSource(
+                    "jdbc:h2:mem:" + uniquePrefix + ";DB_CLOSE_DELAY=-1",
+                    System.getProperty(USERNAME_PROPERTY, DEFAULT_H2_USER),
+                    System.getProperty(PASSWORD_PROPERTY, ""));
+        }
+        return new DriverManagerDataSource(configuredUrl,
+                System.getProperty(USERNAME_PROPERTY, ""),
+                System.getProperty(PASSWORD_PROPERTY, ""));
     }
 
     String dbKind() {
-        return dbKind;
+        if (configuredJdbcUrl() == null) {
+            return DEFAULT_DB_KIND;
+        }
+        return normalizeDbKind(System.getProperty(DB_KIND_PROPERTY, DEFAULT_DB_KIND));
     }
 
     /**
@@ -99,22 +97,12 @@ final class TestDatabase {
     }
 
     /**
-     * Points {@link KeyVaultNamingStrategy} at this test's table prefix. The
-     * naming strategy is instantiated by Hibernate through its no-arg
-     * constructor, which reads MicroProfile Config (falling back to system
-     * properties in these plain unit tests).
+     * A naming strategy carrying this test's table prefix as an explicit
+     * instance instead of a process-wide system property. Concurrent test
+     * classes therefore cannot overwrite each other's physical table name.
      */
-    void applyNamingConfiguration() {
-        System.setProperty(KeyVaultNamingStrategy.PREFIX_PROPERTY, tablePrefix());
-    }
-
-    /** Restores the naming-strategy property observed before the test. */
-    void restoreNamingConfiguration() {
-        if (previousNamingPrefix == null) {
-            System.clearProperty(KeyVaultNamingStrategy.PREFIX_PROPERTY);
-        } else {
-            System.setProperty(KeyVaultNamingStrategy.PREFIX_PROPERTY, previousNamingPrefix);
-        }
+    KeyVaultNamingStrategy namingStrategy() {
+        return new KeyVaultNamingStrategy(tablePrefix(), "");
     }
 
     /**
@@ -184,6 +172,12 @@ final class TestDatabase {
             schema = connection.getCatalog();
         }
         return schema;
+    }
+
+    /** The configured shared JDBC URL, or {@code null} for a per-test H2 database. */
+    private static String configuredJdbcUrl() {
+        String configuredUrl = System.getProperty(JDBC_URL_PROPERTY);
+        return configuredUrl == null || configuredUrl.isBlank() ? null : configuredUrl.trim();
     }
 
     private static String normalizeDbKind(String raw) {

@@ -34,7 +34,7 @@ jobs:
         # The Quarkus extension is resolved as a jar during the REST example's
         # code generation, which does not use the reactor workspace. Install
         # core/jpa/quarkus first so a fresh runner can resolve it.
-        run: ./mvnw -B -f lib/pom.xml clean install
+        run: ./mvnw -B -f lib/pom.xml clean install -DskipTests
 
       - name: Build
         # Compile-only: the h2 legs of the database matrix already execute the
@@ -69,7 +69,7 @@ jobs:
           cache: maven
 
       - name: Build and install library
-        run: ./mvnw -B -f lib/pom.xml clean install
+        run: ./mvnw -B -f lib/pom.xml clean install -DskipTests
 
       - name: Test library
         # JDK-21 behavioural signal only: the database matrix already runs the
@@ -101,7 +101,7 @@ jobs:
       - name: Build and install library
         # The REST example consumes com.dbsealedsets:keyvaultdb from the local
         # repository, so install the reactor artefacts before running it with -f.
-        run: ./mvnw -B -f lib/pom.xml clean install
+        run: ./mvnw -B -f lib/pom.xml clean install -DskipTests
 
       - name: Run database tests (${{ matrix.db }})
         # One invocation prepares the database once, then runs REST and library
@@ -142,7 +142,7 @@ jobs:
           cache: maven
 
       - name: Build and install library
-        run: ./mvnw -B -f lib/pom.xml clean install
+        run: ./mvnw -B -f lib/pom.xml clean install -DskipTests
 
       - name: Run sample database tests (${{ matrix.db }})
         # The script starts only the requested database; no GitHub service
@@ -181,7 +181,7 @@ jobs:
           cache: maven
 
       - name: Build and install library
-        run: ./mvnw -B -f lib/pom.xml clean install
+        run: ./mvnw -B -f lib/pom.xml clean install -DskipTests
 
       - name: Run extended database tests (${{ matrix.db }})
         run: CLEAN='' DBS=${{ matrix.db }} CI=false ./scripts/test-keyvaultdb-all-dbs.sh
@@ -218,7 +218,7 @@ jobs:
           cache: maven
 
       - name: Build and install library
-        run: ./mvnw -B -f lib/pom.xml clean install
+        run: ./mvnw -B -f lib/pom.xml clean install -DskipTests
 
       - name: Run extended database tests (${{ matrix.db }})
         # One container per database for both suites: SUITE=both runs REST then

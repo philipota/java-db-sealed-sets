@@ -37,9 +37,13 @@ tests:
   owner UUIDs and remove the rows they create, so they neither see nor leave data
   behind for another test.
 
-JUnit parallel execution is deliberately **not** enabled: Quarkus tests share
-one application instance, and the guarantee is order independence, not
-concurrent threads.
+JUnit parallel execution is enabled for the **library JPA module only**: test
+classes run concurrently on 4 threads, while methods inside a class run
+sequentially. Because test output is redirected to a file per class, the
+reports are readable under `lib/key-vault-db-jpa/target/surefire-reports/`
+(`*-output.txt`). REST and sample tests remain sequential: they share one
+Quarkus application instance per test run, and their guarantee is order
+independence, not concurrent threads.
 
 ## Verified test counts (this workspace)
 
@@ -77,7 +81,9 @@ each (846 test executions per full matrix).
 This builds/tests the core + JPA + Quarkus extension modules. Without extra
 properties the JPA suite uses a unique in-memory H2 database per test, applies
 the Liquibase changelog, and validates the JPA mapping with Hibernate
-`validate`.
+`validate`. The JPA module runs four test classes at a time (methods within a
+class stay sequential) and writes one log per class to
+`lib/key-vault-db-jpa/target/surefire-reports/*-output.txt`.
 
 To run the same 45 JPA tests against another database, point `TestDatabase` at
 it:
