@@ -45,7 +45,7 @@ public class SecretSetEntity {
     @Column(name = "key_fingerprint", length = 64)
     private String keyFingerprint;
 
-    @JdbcTypeCode(SqlTypes.CLOB)
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "encrypted_blob", nullable = false)
     private String encryptedBlob;
 

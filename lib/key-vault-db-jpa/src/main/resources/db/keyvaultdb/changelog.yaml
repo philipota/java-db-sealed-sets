@@ -18,6 +18,20 @@ databaseChangeLog:
               - column: {name: created_at, type: bigint, constraints: {nullable: false}}
               - column: {name: updated_at, type: bigint, constraints: {nullable: false}}
 
+  # H2 implements the logical `clob` type as a real CLOB, while Hibernate maps
+  # SqlTypes.LONGVARCHAR to VARCHAR on H2. Other dialects implement `clob` as a
+  # text type that already matches LONGVARCHAR (text/longtext/varchar(max)).
+  # Keep the column unbounded on H2 by widening it to its maximum VARCHAR.
+  - changeSet:
+      id: 1b-h2-encrypted-blob-varchar
+      author: keyvaultdb
+      dbms: h2
+      changes:
+        - modifyDataType:
+            tableName: ${table}
+            columnName: encrypted_blob
+            newDataType: varchar(1000000000)
+
   - changeSet:
       id: 2-owner-index
       author: keyvaultdb
